@@ -110,7 +110,7 @@ export const ModelPerformancePanel: React.FC<ModelPerformancePanelProps> = ({
         <div className="text-xs font-mono text-slate-300">
           Status:{' '}
           <span className={modelStatus?.all_ready ? 'text-emerald-400' : 'text-amber-400'}>
-            {modelStatus?.all_ready ? 'TRAINED & LOADED' : 'ARTIFACT FALLBACK'}
+            {modelStatus?.all_ready ? 'TRAINED & LOADED' : 'SAVED ARTIFACTS'}
           </span>
           {performance?.source && (
             <span className="text-slate-500 ml-2">({performance.source})</span>

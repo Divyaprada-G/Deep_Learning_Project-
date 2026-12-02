@@ -13,7 +13,8 @@ class TrafficObservation(BaseModel):
         default=None,
         description="ISO-8601 timestamp; defaults to current UTC time if omitted",
     )
-    road_id: Optional[str] = Field(default="BLR-CORR-01", max_length=64)
+    junction_id: Optional[str] = Field(default="BLR-CORR-01", max_length=64)
+    road_id: Optional[str] = Field(default=None, max_length=64)
 
     @field_validator("timestamp")
     @classmethod

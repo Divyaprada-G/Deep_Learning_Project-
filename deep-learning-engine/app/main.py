@@ -4,6 +4,7 @@ import time
 from typing import Dict
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import DATASET_STATS_JSON, RESULTS_DIR
@@ -50,14 +51,27 @@ def create_app(registry: ModelRegistry | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Adaptive Real-Time Traffic Deep Learning Engine",
-        description="LSTM Traffic Flow Prediction, DNN Congestion Classification, and Autoencoder Anomaly Detection API",
+        description="Keyless local LSTM Traffic Flow Prediction, DNN Congestion Classification, and Autoencoder Anomaly Detection API",
         version="1.0.0",
         lifespan=lifespan,
     )
 
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     @app.exception_handler(ModelNotReadyError)
     async def model_not_ready_handler(_req: Request, exc: ModelNotReadyError):
-        return JSONResponse(status_code=503, content={"detail": str(exc)})
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": str(exc),
+                "how_to_train": "Run `python app/training/run_all.py` inside deep-learning-engine to generate trained .keras model artifacts.",
+            },
+        )
 
     @app.exception_handler(ValueError)
     async def value_error_handler(_req: Request, exc: ValueError):

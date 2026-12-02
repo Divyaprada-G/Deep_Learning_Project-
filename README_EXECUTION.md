@@ -1,56 +1,81 @@
-# Adaptive Real-Time Traffic System — Execution Guide
+# Execution Guide — Keyless Local Setup (Windows & macOS/Linux)
 
-## 1. Unified AI Studio / Node.js + Python Runtime (Port 3000 + 8090)
+This project requires **zero external API keys**, no paid AI subscriptions, and no external databases. Pre-trained `.keras` model artifacts and evaluation plots are already saved in `deep-learning-engine/app/artifacts/` and `deep-learning-engine/results/`.
 
-This workspace runs the migrated Node.js/TypeScript backend (`server.ts`, `server/trafficEngine.ts`, `server/aiIntegration.ts`) paired with the React + Vite Command Center (`src/`) and the Python 3.11 + TensorFlow FastAPI Deep Learning Engine (`deep-learning-engine/`).
+---
 
-### A. Train & Evaluate Deep Learning Models (Separate from Inference)
+## Windows Laptop Execution (Step-by-Step)
+
+### Step 1: Install Python Dependencies
+Open Command Prompt or PowerShell in the repository root:
+
+```bat
+cd deep-learning-engine
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+### Step 2 (Optional): Train Models Only If Artifacts Are Missing
+Trained artifacts are already included. Only run this if `.keras` files are missing or you want to retrain:
+
+```bat
+python datasets\generate_dataset.py
+python datasets\validate_dataset.py
+python app\training\run_all.py
+python app\evaluation\run_all.py
+```
+
+### Step 3: Start the FastAPI Backend
+In the `deep-learning-engine` folder (with `.venv` activated):
+
+```bat
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8090 --reload
+```
+Verify FastAPI Swagger docs at `http://127.0.0.1:8090/docs` or health check at `http://127.0.0.1:8090/health`.
+
+### Step 4: Install & Start the Dashboard Frontend
+Open a second terminal in the repository root:
+
+```bat
+npm install
+npm run dev
+```
+
+### Step 5: Open in Browser
+Open `http://localhost:3000`.
+
+> Note: On startup, `npm run dev` also automatically starts `uvicorn` on port `8090` if `.venv` is present and port `8090` is not already running.
+
+---
+
+## macOS / Linux Execution
+
 ```bash
 cd deep-learning-engine
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-
-# Generate & validate synthetic corridor datasets
-python datasets/generate_dataset.py --intervals 2400 --raw-rows 6000 --seed 42
-python datasets/validate_dataset.py
-
-# Train LSTM, DNN, and Autoencoder
-python app/training/run_all.py --epochs 40 --batch-size 32
-
-# Evaluate models and generate results/ charts
-python app/evaluation/run_all.py
-
-# Run Python automated tests
-pytest -v
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8090 --reload
 ```
 
-### B. Start Full Integrated System
-```bash
-# Terminal 1 (optional if not using server.ts supervisor):
-cd deep-learning-engine && uvicorn app.main:app --host 0.0.0.0 --port 8090
+In a second terminal from the repository root:
 
-# Terminal 2 (root):
+```bash
 npm install
 npm run dev
 ```
-Open `http://localhost:3000` in your browser.
 
 ---
 
-## 2. Docker Compose Reference Stack (Kafka + PostgreSQL + Redis + Python DL)
+## Automated Tests & Build Checks
 
-If running the full containerized topology externally:
 ```bash
-# Build all container images
-docker compose build
+# Python tests (preprocessing, all 3 DL models, FastAPI endpoints)
+cd deep-learning-engine
+pytest -v
 
-# Start infrastructure & Deep Learning engine
-docker compose up -d
-
-# Inspect running containers and healthchecks
-docker compose ps
-
-# Follow logs
-docker compose logs -f deep-learning-engine
+# TypeScript & React production build check (from repository root)
+npm run lint
+npm run build
 ```

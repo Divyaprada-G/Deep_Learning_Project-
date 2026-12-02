@@ -20,7 +20,8 @@ def chronological_corridor_split(
     val_parts: List[pd.DataFrame] = []
     test_parts: List[pd.DataFrame] = []
 
-    for _, group in df.groupby("road_id", sort=True):
+    key_col = "junction_id" if "junction_id" in df.columns else "road_id"
+    for _, group in df.groupby(key_col, sort=True):
         g = group.sort_values("timestamp").reset_index(drop=True)
         n = len(g)
         train_end = int(n * train_ratio)
@@ -53,7 +54,8 @@ def create_sliding_window_sequences(
     y_list: List[float] = []
     ts_list: List[str] = []
 
-    for _, group in df.groupby("road_id", sort=True):
+    key_col = "junction_id" if "junction_id" in df.columns else "road_id"
+    for _, group in df.groupby(key_col, sort=True):
         g = group.sort_values("timestamp").reset_index(drop=True)
         features = g[feature_cols].to_numpy(dtype=np.float32)
         targets = g[target_col].to_numpy(dtype=np.float32)

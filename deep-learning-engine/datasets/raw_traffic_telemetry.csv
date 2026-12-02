@@ -1,4 +1,4 @@
-vehicle_id,timestamp,road_id,city,state,region,latitude,longitude,speed,congestion_score
+vehicle_id,timestamp,junction_id,city,state,region,latitude,longitude,speed,congestion_score
 DL-08-1773,2026-11-01T06:00:00+00:00,DEL-CORR-01,Delhi,Delhi,NORTH,28.663518,77.150062,45.73,47
 DL-05-2153,2026-11-01T06:00:15+00:00,DEL-CORR-01,Delhi,Delhi,NORTH,28.699139,77.08958,54.42,20
 MH-08-5908,2026-11-01T06:00:30+00:00,MUM-CORR-01,Mumbai,Maharashtra,WEST,19.048724,72.883158,59.0,12

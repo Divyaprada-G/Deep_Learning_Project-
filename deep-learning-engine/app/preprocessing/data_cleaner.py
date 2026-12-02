@@ -25,14 +25,18 @@ def clean_structural_records(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, 
     initial_rows = len(df)
     cleaned = df.copy()
 
-    # Drop exact duplicates and duplicate corridor-timestamp entries
+    # Normalize column name to junction_id for consistent preprocessing
+    if "junction_id" not in cleaned.columns and "road_id" in cleaned.columns:
+        cleaned = cleaned.rename(columns={"road_id": "junction_id"})
+
+    # Drop exact duplicates and duplicate junction-timestamp entries
     cleaned = cleaned.drop_duplicates()
-    if {"road_id", "timestamp"}.issubset(cleaned.columns):
-        cleaned = cleaned.drop_duplicates(subset=["road_id", "timestamp"], keep="first")
+    if {"junction_id", "timestamp"}.issubset(cleaned.columns):
+        cleaned = cleaned.drop_duplicates(subset=["junction_id", "timestamp"], keep="first")
 
     # Parse timestamps and drop invalid/missing keys
     cleaned["timestamp"] = pd.to_datetime(cleaned["timestamp"], errors="coerce", utc=True)
-    cleaned = cleaned.dropna(subset=["timestamp", "road_id"])
+    cleaned = cleaned.dropna(subset=["timestamp", "junction_id"])
 
     # Coerce numeric columns and invalidate out-of-bounds sensor glitches to NaN
     for col, (low, high) in NUMERIC_BOUNDS.items():
@@ -49,7 +53,7 @@ def clean_structural_records(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, 
     if "anomaly_label" in cleaned.columns:
         cleaned["anomaly_label"] = pd.to_numeric(cleaned["anomaly_label"], errors="coerce").fillna(0).astype(int)
 
-    cleaned = cleaned.sort_values(["road_id", "timestamp"]).reset_index(drop=True)
+    cleaned = cleaned.sort_values(["junction_id", "timestamp"]).reset_index(drop=True)
     report = {
         "initial_rows": int(initial_rows),
         "after_dedup_and_key_validation": int(len(cleaned)),

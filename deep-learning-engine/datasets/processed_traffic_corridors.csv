@@ -1,4 +1,4 @@
-vehicle_id,timestamp,road_id,traffic_volume,average_speed,vehicle_density,queue_length,congestion_level,anomaly_label
+vehicle_id,timestamp,junction_id,traffic_volume,average_speed,vehicle_density,queue_length,congestion_level,anomaly_label
 KA-01-5696,2026-11-01T00:00:00+00:00,BLR-CORR-01,,54.93,23.17,0.0,LOW,0
 KA-06-4746,2026-11-01T00:05:00+00:00,BLR-CORR-01,205.26,56.73,25.84,2.8,MODERATE,0
 KA-07-7319,2026-11-01T00:10:00+00:00,BLR-CORR-01,195.12,50.11,27.56,2.18,MODERATE,0

@@ -1,7 +1,7 @@
 [
   {
     "timestamp": "2026-11-08 10:00:00+00:00",
-    "road_id": "MUM-CORR-01",
+    "junction_id": "MUM-CORR-01",
     "traffic_volume": 805.22,
     "average_speed": 32.92,
     "vehicle_density": 90.05,
@@ -14,7 +14,7 @@
   },
   {
     "timestamp": "2026-11-08 17:05:00+00:00",
-    "road_id": "MUM-CORR-01",
+    "junction_id": "MUM-CORR-01",
     "traffic_volume": 795.87,
     "average_speed": 39.4,
     "vehicle_density": 79.58,
@@ -27,7 +27,7 @@
   },
   {
     "timestamp": "2026-11-08 15:15:00+00:00",
-    "road_id": "DEL-CORR-01",
+    "junction_id": "DEL-CORR-01",
     "traffic_volume": 714.0,
     "average_speed": 43.58,
     "vehicle_density": 65.56,
@@ -40,7 +40,7 @@
   },
   {
     "timestamp": "2026-11-08 14:50:00+00:00",
-    "road_id": "MUM-CORR-01",
+    "junction_id": "MUM-CORR-01",
     "traffic_volume": 706.15,
     "average_speed": 48.42,
     "vehicle_density": 73.42,
@@ -53,7 +53,7 @@
   },
   {
     "timestamp": "2026-11-08 17:50:00+00:00",
-    "road_id": "DEL-CORR-01",
+    "junction_id": "DEL-CORR-01",
     "traffic_volume": 690.67,
     "average_speed": 29.2,
     "vehicle_density": 92.48,
@@ -66,7 +66,7 @@
   },
   {
     "timestamp": "2026-11-08 10:10:00+00:00",
-    "road_id": "DEL-CORR-01",
+    "junction_id": "DEL-CORR-01",
     "traffic_volume": 686.31,
     "average_speed": 36.01,
     "vehicle_density": 83.93,
@@ -79,7 +79,7 @@
   },
   {
     "timestamp": "2026-11-08 12:20:00+00:00",
-    "road_id": "BLR-CORR-01",
+    "junction_id": "BLR-CORR-01",
     "traffic_volume": 687.18,
     "average_speed": 42.01,
     "vehicle_density": 77.75,
@@ -92,7 +92,7 @@
   },
   {
     "timestamp": "2026-11-08 16:05:00+00:00",
-    "road_id": "DEL-CORR-01",
+    "junction_id": "DEL-CORR-01",
     "traffic_volume": 675.42,
     "average_speed": 43.96,
     "vehicle_density": 68.07,
@@ -105,7 +105,7 @@
   },
   {
     "timestamp": "2026-11-08 10:25:00+00:00",
-    "road_id": "DEL-CORR-01",
+    "junction_id": "DEL-CORR-01",
     "traffic_volume": 467.43,
     "average_speed": 91.6,
     "vehicle_density": 6.61,
@@ -118,7 +118,7 @@
   },
   {
     "timestamp": "2026-11-08 05:30:00+00:00",
-    "road_id": "MUM-CORR-01",
+    "junction_id": "MUM-CORR-01",
     "traffic_volume": 495.27,
     "average_speed": 90.66,
     "vehicle_density": 4.72,

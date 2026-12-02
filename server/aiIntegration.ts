@@ -3,32 +3,30 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
-  AdaptiveRecommendation,
+  AdaptiveAdvisory,
   AiOverview,
   AiServiceHealth,
   AnomalyRecord,
-  CircuitState,
   CongestionCategory,
   CongestionRecord,
   CorridorObservation,
-  KafkaTopicStats,
   PredictionRecord,
   TrafficEvent,
 } from '../src/types/traffic.js';
-import { redisCache, type TrafficPlatformEngine } from './trafficEngine.js';
+import type { TrafficPlatformEngine } from './trafficEngine.js';
 
-interface CorridorDef {
-  roadId: string;
+interface JunctionDef {
+  junctionId: string;
   city: string;
   state: string;
   region: string;
   demand: number;
 }
 
-const CORRIDORS: CorridorDef[] = [
-  { roadId: 'BLR-CORR-01', city: 'Bengaluru', state: 'Karnataka', region: 'SOUTH', demand: 1.15 },
-  { roadId: 'DEL-CORR-01', city: 'Delhi', state: 'Delhi', region: 'NORTH', demand: 1.0 },
-  { roadId: 'MUM-CORR-01', city: 'Mumbai', state: 'Maharashtra', region: 'WEST', demand: 1.08 },
+const JUNCTIONS: JunctionDef[] = [
+  { junctionId: 'BLR-CORR-01', city: 'Bengaluru', state: 'Karnataka', region: 'SOUTH', demand: 1.15 },
+  { junctionId: 'DEL-CORR-01', city: 'Delhi', state: 'Delhi', region: 'NORTH', demand: 1.0 },
+  { junctionId: 'MUM-CORR-01', city: 'Mumbai', state: 'Maharashtra', region: 'WEST', demand: 1.08 },
 ];
 
 interface PyAnalyzeResponse {
@@ -57,11 +55,9 @@ interface PyAnalyzeResponse {
     anomaly_score: number;
     severity: 'NORMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
     timestamp: string;
-    features: Record<string, number>;
     model_version: string;
     processing_time_ms: number;
   };
-  model_versions: Record<string, string>;
   processing_time_ms: number;
 }
 
@@ -71,52 +67,41 @@ type AiStreamListener = (payload: {
   latestPrediction?: PredictionRecord;
   latestCongestion?: CongestionRecord;
   latestAnomaly?: AnomalyRecord;
-  recommendations: AdaptiveRecommendation[];
+  recommendations: AdaptiveAdvisory[];
 }) => void;
 
+/**
+ * Simple bridge between the simulated traffic stream and the local Python FastAPI
+ * Deep Learning Engine (LSTM, DNN, Autoencoder) running without external API keys.
+ */
 export class DeepLearningIntegrationService {
   private readonly dlEngineUrl: string;
   private readonly rootDir: string;
   private pyProcess: ChildProcess | null = null;
-  private pyManaged = false;
-  private manuallyStopped = false;
 
-  // Time-window aggregation buffers per corridor
   private readonly rawBuckets = new Map<string, TrafficEvent[]>();
-  private readonly corridorHistories = new Map<string, CorridorObservation[]>();
-  private readonly processedWindowKeys = new Set<string>();
-
-  // Persisted AI result stores (mirrors PostgreSQL schema tables)
+  private readonly junctionHistories = new Map<string, CorridorObservation[]>();
   private readonly predictions: PredictionRecord[] = [];
   private readonly congestions: CongestionRecord[] = [];
   private readonly anomalies: AnomalyRecord[] = [];
+  private readonly advisories: AdaptiveAdvisory[] = [];
   private readonly anomalyCooldown = new Map<string, number>();
-  private readonly recommendations: AdaptiveRecommendation[] = [];
-  private readonly aiDlq: Array<{ roadId: string; reason: string; timestamp: string }> = [];
 
-  // Kafka topic counters
-  private readonly topicStats = new Map<string, KafkaTopicStats>();
-
-  // Circuit breaker & resilience state
-  private circuitState: CircuitState = 'CLOSED';
-  private consecutiveFailures = 0;
-  private circuitOpenedAt = 0;
   private lastSuccessfulInferenceAt: string | null = null;
   private lastError: string | null = null;
   private modelsLoaded = false;
+  private online = false;
 
   private readonly listeners = new Set<AiStreamListener>();
-  private aggregationTimer?: NodeJS.Timeout;
+  private timer?: NodeJS.Timeout;
   private cursor = 0;
   private cycleInFlight = false;
 
   private static readonly WINDOW_INTERVAL_MS = 5000;
-  private static readonly MAX_HISTORY_PER_CORRIDOR = 60;
-  private static readonly MAX_RECORDS = 150;
-  private static readonly CIRCUIT_FAILURE_THRESHOLD = 3;
-  private static readonly CIRCUIT_COOLDOWN_MS = 15000;
+  private static readonly MAX_HISTORY_PER_JUNCTION = 60;
+  private static readonly MAX_RECORDS = 100;
   private static readonly REQUEST_TIMEOUT_MS = 8000;
-  private static readonly ANOMALY_DEDUP_MS = 12000;
+  private static readonly ANOMALY_COOLDOWN_MS = 12000;
 
   constructor(
     private readonly trafficEngine: TrafficPlatformEngine,
@@ -126,45 +111,31 @@ export class DeepLearningIntegrationService {
     this.rootDir = rootDir;
     this.dlEngineUrl = dlEngineUrl.replace(/\/$/, '');
 
-    for (const c of CORRIDORS) {
-      this.rawBuckets.set(c.roadId, []);
-      this.corridorHistories.set(c.roadId, []);
+    for (const j of JUNCTIONS) {
+      this.rawBuckets.set(j.junctionId, []);
+      this.junctionHistories.set(j.junctionId, []);
     }
-
-    const topics = [
-      'traffic-events',
-      'traffic-prediction-results',
-      'congestion-classification-results',
-      'traffic-anomaly-alerts',
-      'deep-learning-analysis-results',
-      'traffic-ai-dlq',
-    ];
-    for (const t of topics) {
-      this.topicStats.set(t, { topic: t, publishedCount: 0, lastEventAt: null });
-    }
-
-    this.seedCorridorHistory();
+    this.seedInitialHistory();
   }
 
-  private seedCorridorHistory(): void {
-    // Seed 18 historical 5-minute corridor intervals so LSTM sliding windows (len=12)
-    // are immediately available on boot.
+  private seedInitialHistory(): void {
+    // Seed 18 historical 5-minute simulated intervals so the 12-step LSTM window is ready immediately
     const now = Date.now();
-    for (const corr of CORRIDORS) {
+    for (const j of JUNCTIONS) {
       const list: CorridorObservation[] = [];
       for (let i = 18; i >= 1; i--) {
         const ts = new Date(now - i * 5 * 60 * 1000);
         const hour = ts.getUTCHours() + ts.getUTCMinutes() / 60;
         const rush = Math.exp(-((hour - 9) ** 2) / 5) + Math.exp(-((hour - 18.5) ** 2) / 5);
-        const density = Number((18 + 34 * rush * corr.demand + Math.sin(i * 0.4) * 4).toFixed(2));
+        const density = Number((18 + 34 * rush * j.demand + Math.sin(i * 0.4) * 4).toFixed(2));
         const speed = Number(Math.max(12, 62 - density * 0.62).toFixed(2));
         const volume = Number((density * speed * 0.14).toFixed(2));
         const queue = Number(Math.max(0, (density - 24) * 0.55).toFixed(2));
         list.push({
-          roadId: corr.roadId,
-          city: corr.city,
-          state: corr.state,
-          region: corr.region,
+          junctionId: j.junctionId,
+          city: j.city,
+          state: j.state,
+          region: j.region,
           timestamp: ts.toISOString(),
           traffic_volume: volume,
           average_speed: speed,
@@ -173,48 +144,49 @@ export class DeepLearningIntegrationService {
           sampleCount: 45,
         });
       }
-      this.corridorHistories.set(corr.roadId, list);
+      this.junctionHistories.set(j.junctionId, list);
     }
   }
 
   public async start(): Promise<void> {
     await this.ensureLocalPythonService();
 
-    // Subscribe to live traffic-events stream and buffer per corridor
     this.trafficEngine.subscribeStream((batch) => {
-      this.recordTopicEvent('traffic-events', batch.length);
       for (const ev of batch) {
-        const corr = CORRIDORS.find((c) => c.region === ev.region);
-        if (corr) {
-          const bucket = this.rawBuckets.get(corr.roadId)!;
+        const j = JUNCTIONS.find((item) => item.region === ev.region);
+        if (j) {
+          const bucket = this.rawBuckets.get(j.junctionId)!;
           bucket.push(ev);
-          if (bucket.length > 500) bucket.shift();
+          if (bucket.length > 300) bucket.shift();
         }
       }
     });
 
-    // Run immediate initial inference cycle once Python is warm, then every 5s
     setTimeout(() => {
-      void this.runCycleForAllCorridors();
-    }, 1500);
+      void this.runCycleForAllJunctions();
+    }, 1200);
 
-    this.aggregationTimer = setInterval(() => {
-      void this.runSingleCorridorCycle();
+    this.timer = setInterval(() => {
+      void this.runSingleJunctionCycle();
     }, DeepLearningIntegrationService.WINDOW_INTERVAL_MS);
   }
 
   public stop(): void {
-    if (this.aggregationTimer) {
-      clearInterval(this.aggregationTimer);
-      this.aggregationTimer = undefined;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
     }
-    this.stopLocalPythonService(false);
+    if (this.pyProcess) {
+      this.pyProcess.kill('SIGTERM');
+      this.pyProcess = null;
+    }
   }
 
   private getLocalUvicornPath(): string | null {
     const candidates = [
-      '/tmp/dl_venv/bin/uvicorn',
+      path.join(this.rootDir, 'deep-learning-engine/.venv/Scripts/uvicorn.exe'),
       path.join(this.rootDir, 'deep-learning-engine/.venv/bin/uvicorn'),
+      '/tmp/dl_venv/bin/uvicorn',
     ];
     for (const p of candidates) {
       if (fs.existsSync(p)) return p;
@@ -223,77 +195,35 @@ export class DeepLearningIntegrationService {
   }
 
   public async ensureLocalPythonService(): Promise<boolean> {
-    if (this.manuallyStopped) return false;
-    // First probe if external/existing service is already listening
-    if (await this.probeHealth()) {
-      return true;
-    }
+    if (await this.probeHealth()) return true;
 
     const uvicornBin = this.getLocalUvicornPath();
-    if (!uvicornBin || this.pyProcess) {
+    const dlDir = path.join(this.rootDir, 'deep-learning-engine');
+    if (!uvicornBin || this.pyProcess || !fs.existsSync(dlDir)) {
       return false;
     }
 
-    const dlDir = path.join(this.rootDir, 'deep-learning-engine');
-    if (!fs.existsSync(dlDir)) return false;
-
-    this.pyManaged = true;
     this.pyProcess = spawn(
       uvicornBin,
       ['app.main:app', '--host', '127.0.0.1', '--port', '8090', '--log-level', 'warning'],
       {
         cwd: dlDir,
-        env: {
-          ...process.env,
-          PYTHONPATH: dlDir,
-          TF_CPP_MIN_LOG_LEVEL: '2',
-        },
+        env: { ...process.env, PYTHONPATH: dlDir, TF_CPP_MIN_LOG_LEVEL: '2' },
         stdio: ['ignore', 'pipe', 'pipe'],
       }
     );
 
     this.pyProcess.on('exit', () => {
       this.pyProcess = null;
+      this.online = false;
       this.modelsLoaded = false;
     });
 
-    // Wait briefly up to 12s for TensorFlow FastAPI startup
     for (let i = 0; i < 24; i++) {
-      if (await this.probeHealth()) {
-        this.circuitState = 'CLOSED';
-        this.consecutiveFailures = 0;
-        this.lastError = null;
-        return true;
-      }
+      if (await this.probeHealth()) return true;
       await new Promise((r) => setTimeout(r, 500));
     }
     return false;
-  }
-
-  public stopLocalPythonService(markManual = true): void {
-    if (markManual) this.manuallyStopped = true;
-    if (this.pyProcess) {
-      this.pyProcess.kill('SIGTERM');
-      this.pyProcess = null;
-    }
-    this.modelsLoaded = false;
-    if (markManual) {
-      this.circuitState = 'OPEN';
-      this.circuitOpenedAt = Date.now();
-      this.lastError = 'Deep Learning service stopped for fault-tolerance simulation';
-      this.emitUpdate();
-    }
-  }
-
-  public async startLocalPythonService(): Promise<boolean> {
-    this.manuallyStopped = false;
-    this.circuitState = 'HALF_OPEN';
-    const ok = await this.ensureLocalPythonService();
-    if (ok) {
-      await this.runCycleForAllCorridors();
-    }
-    this.emitUpdate();
-    return ok;
   }
 
   private async probeHealth(): Promise<boolean> {
@@ -302,17 +232,18 @@ export class DeepLearningIntegrationService {
       if (!res.ok) return false;
       const body = (await res.json()) as { models_ready?: boolean };
       this.modelsLoaded = Boolean(body.models_ready);
+      this.online = true;
+      this.lastError = null;
       return true;
     } catch {
+      this.online = false;
       return false;
     }
   }
 
   public subscribe(listener: AiStreamListener): () => void {
     this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return () => this.listeners.delete(listener);
   }
 
   private emitUpdate(
@@ -326,41 +257,29 @@ export class DeepLearningIntegrationService {
       latestPrediction,
       latestCongestion,
       latestAnomaly,
-      recommendations: this.recommendations.slice(0, 10),
+      recommendations: this.advisories.slice(0, 10),
     };
-    for (const l of this.listeners) {
-      l(payload);
-    }
+    for (const l of this.listeners) l(payload);
   }
 
-  private recordTopicEvent(topic: string, count = 1): void {
-    const entry = this.topicStats.get(topic);
-    if (entry) {
-      entry.publishedCount += count;
-      entry.lastEventAt = new Date().toISOString();
-    }
-  }
-
-  private aggregateBucketToObservation(corr: CorridorDef): CorridorObservation {
-    const bucket = this.rawBuckets.get(corr.roadId) || [];
+  private aggregateBucketToObservation(j: JunctionDef): CorridorObservation {
+    const bucket = this.rawBuckets.get(j.junctionId) || [];
     const batch = bucket.splice(0, bucket.length);
-
-    const history = this.corridorHistories.get(corr.roadId)!;
+    const history = this.junctionHistories.get(j.junctionId)!;
     const prev = history[history.length - 1];
     const nowIso = new Date().toISOString();
 
     if (batch.length === 0) {
-      // Smooth continuation if no new raw events arrived in this 5s window
       const jitter = (Math.random() - 0.5) * 3;
       const density = Number(Math.max(8, Math.min(90, (prev?.vehicle_density ?? 28) + jitter)).toFixed(2));
       const speed = Number(Math.max(10, Math.min(75, 68 - density * 0.6)).toFixed(2));
       const volume = Number((density * speed * 0.14).toFixed(2));
       const queue = Number(Math.max(0, (density - 24) * 0.55).toFixed(2));
       return {
-        roadId: corr.roadId,
-        city: corr.city,
-        state: corr.state,
-        region: corr.region,
+        junctionId: j.junctionId,
+        city: j.city,
+        state: j.state,
+        region: j.region,
         timestamp: nowIso,
         traffic_volume: volume,
         average_speed: speed,
@@ -372,16 +291,16 @@ export class DeepLearningIntegrationService {
 
     const avgSpeed = batch.reduce((s, e) => s + e.speed, 0) / batch.length;
     const avgCong = batch.reduce((s, e) => s + e.congestionLevel, 0) / batch.length;
-    const density = Number(Math.max(8, Math.min(95, 12 + avgCong * 0.72 * corr.demand)).toFixed(2));
+    const density = Number(Math.max(8, Math.min(95, 12 + avgCong * 0.72 * j.demand)).toFixed(2));
     const speed = Number(Math.max(5, Math.min(82, avgSpeed)).toFixed(2));
     const volume = Number(Math.max(20, density * speed * 0.14).toFixed(2));
     const queue = Number(Math.max(0, (density - 24) * 0.6).toFixed(2));
 
     return {
-      roadId: corr.roadId,
-      city: corr.city,
-      state: corr.state,
-      region: corr.region,
+      junctionId: j.junctionId,
+      city: j.city,
+      state: j.state,
+      region: j.region,
       timestamp: nowIso,
       traffic_volume: volume,
       average_speed: speed,
@@ -391,43 +310,86 @@ export class DeepLearningIntegrationService {
     };
   }
 
-  private async runCycleForAllCorridors(): Promise<void> {
+  private async runCycleForAllJunctions(): Promise<void> {
     if (this.cycleInFlight) return;
     this.cycleInFlight = true;
     try {
-      for (const corr of CORRIDORS) {
-        const obs = this.aggregateBucketToObservation(corr);
-        await this.processCorridorObservation(corr, obs);
+      for (const j of JUNCTIONS) {
+        await this.processObservation(j, this.aggregateBucketToObservation(j));
       }
     } finally {
       this.cycleInFlight = false;
     }
   }
 
-  private async runSingleCorridorCycle(): Promise<void> {
+  private async runSingleJunctionCycle(): Promise<void> {
     if (this.cycleInFlight) return;
     this.cycleInFlight = true;
     try {
-      const corr = CORRIDORS[this.cursor % CORRIDORS.length];
+      const j = JUNCTIONS[this.cursor % JUNCTIONS.length];
       this.cursor += 1;
-      const obs = this.aggregateBucketToObservation(corr);
-      await this.processCorridorObservation(corr, obs);
+      await this.processObservation(j, this.aggregateBucketToObservation(j));
     } finally {
       this.cycleInFlight = false;
     }
   }
 
-  public async injectSimulatedAnomaly(roadId = 'BLR-CORR-01'): Promise<{
+  public async forecastForJunction(junctionId = 'BLR-CORR-01', horizon = 1): Promise<PredictionRecord | null> {
+    const j = JUNCTIONS.find((item) => item.junctionId === junctionId) || JUNCTIONS[0];
+    const history = this.junctionHistories.get(j.junctionId) || [];
+    if (history.length < 12) return null;
+
+    const latestObs = history[history.length - 1];
+    const windowSeq = history.slice(-12).map((item) => ({
+      traffic_volume: item.traffic_volume,
+      average_speed: item.average_speed,
+      vehicle_density: item.vehicle_density,
+      queue_length: item.queue_length,
+      timestamp: item.timestamp,
+      junction_id: item.junctionId,
+    }));
+
+    const res = await this.fetchWithTimeout(
+      `${this.dlEngineUrl}/api/v1/predict/traffic`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sequence: windowSeq, horizon, include_uncertainty: true }),
+      },
+      DeepLearningIntegrationService.REQUEST_TIMEOUT_MS
+    );
+    if (!res.ok) {
+      throw new Error(`LSTM endpoint returned HTTP ${res.status}`);
+    }
+    const pred = (await res.json()) as PyAnalyzeResponse['traffic_prediction'];
+    return {
+      eventId: crypto.randomUUID(),
+      junctionId: j.junctionId,
+      city: j.city,
+      observedAt: latestObs.timestamp,
+      currentVolume: latestObs.traffic_volume,
+      predictedVolume: pred.predicted_traffic_volume,
+      predictionHorizonSteps: pred.prediction_horizon_steps,
+      predictionHorizonMinutes: pred.prediction_horizon_minutes,
+      uncertaintyStd: pred.uncertainty_std,
+      confidenceInterval95: pred.confidence_interval_95,
+      modelVersion: pred.model_version,
+      processingTimeMs: pred.processing_time_ms,
+      stale: false,
+    };
+  }
+
+  public async injectSimulatedAnomaly(junctionId = 'BLR-CORR-01'): Promise<{
     accepted: boolean;
     anomaly?: AnomalyRecord;
     error?: string;
   }> {
-    const corr = CORRIDORS.find((c) => c.roadId === roadId) || CORRIDORS[0];
-    const anomalousObs: CorridorObservation = {
-      roadId: corr.roadId,
-      city: corr.city,
-      state: corr.state,
-      region: corr.region,
+    const j = JUNCTIONS.find((item) => item.junctionId === junctionId) || JUNCTIONS[0];
+    const abnormalObs: CorridorObservation = {
+      junctionId: j.junctionId,
+      city: j.city,
+      state: j.state,
+      region: j.region,
       timestamp: new Date().toISOString(),
       traffic_volume: 495.0,
       average_speed: 5.8,
@@ -435,42 +397,25 @@ export class DeepLearningIntegrationService {
       queue_length: 78.0,
       sampleCount: 150,
     };
-    const res = await this.processCorridorObservation(corr, anomalousObs, true);
+    const res = await this.processObservation(j, abnormalObs, true);
     return {
       accepted: res !== null,
       anomaly: res?.anomaly,
-      error: res === null ? this.lastError || 'Deep Learning service unavailable' : undefined,
+      error: res === null ? this.lastError || 'Python Deep Learning engine unavailable' : undefined,
     };
   }
 
-  private async processCorridorObservation(
-    corr: CorridorDef,
+  private async processObservation(
+    j: JunctionDef,
     obs: CorridorObservation,
     bypassCooldown = false
   ): Promise<{ prediction: PredictionRecord; congestion: CongestionRecord; anomaly: AnomalyRecord } | null> {
-    const dedupKey = `${corr.roadId}::${obs.timestamp}`;
-    if (this.processedWindowKeys.has(dedupKey)) return null;
-    this.processedWindowKeys.add(dedupKey);
-    if (this.processedWindowKeys.size > 1000) {
-      const first = this.processedWindowKeys.values().next().value;
-      if (first) this.processedWindowKeys.delete(first);
-    }
-
-    const history = this.corridorHistories.get(corr.roadId)!;
+    const history = this.junctionHistories.get(j.junctionId)!;
     history.push(obs);
-    if (history.length > DeepLearningIntegrationService.MAX_HISTORY_PER_CORRIDOR) {
+    if (history.length > DeepLearningIntegrationService.MAX_HISTORY_PER_JUNCTION) {
       history.shift();
     }
-
     if (history.length < 12) return null;
-
-    // Circuit Breaker Check
-    if (this.circuitState === 'OPEN') {
-      if (Date.now() - this.circuitOpenedAt < DeepLearningIntegrationService.CIRCUIT_COOLDOWN_MS) {
-        return null;
-      }
-      this.circuitState = 'HALF_OPEN';
-    }
 
     const windowSeq = history.slice(-12).map((item) => ({
       traffic_volume: item.traffic_volume,
@@ -478,18 +423,25 @@ export class DeepLearningIntegrationService {
       vehicle_density: item.vehicle_density,
       queue_length: item.queue_length,
       timestamp: item.timestamp,
-      road_id: item.roadId,
+      junction_id: item.junctionId,
     }));
 
     try {
-      const pyRes = await this.callPythonAnalyzeWithRetry({
-        sequence: windowSeq,
-        horizon: 1,
-        sensitivity: 1.0,
-      });
+      const res = await this.fetchWithTimeout(
+        `${this.dlEngineUrl}/api/v1/analyze`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sequence: windowSeq, horizon: 1, sensitivity: 1.0 }),
+        },
+        DeepLearningIntegrationService.REQUEST_TIMEOUT_MS
+      );
+      if (!res.ok) {
+        throw new Error(`Python DL Engine HTTP ${res.status}`);
+      }
+      const pyRes = (await res.json()) as PyAnalyzeResponse;
 
-      this.circuitState = 'CLOSED';
-      this.consecutiveFailures = 0;
+      this.online = true;
       this.modelsLoaded = true;
       this.lastError = null;
       this.lastSuccessfulInferenceAt = new Date().toISOString();
@@ -497,8 +449,8 @@ export class DeepLearningIntegrationService {
       const eventId = crypto.randomUUID();
       const predRec: PredictionRecord = {
         eventId,
-        roadId: corr.roadId,
-        city: corr.city,
+        junctionId: j.junctionId,
+        city: j.city,
         observedAt: obs.timestamp,
         currentVolume: obs.traffic_volume,
         predictedVolume: pyRes.traffic_prediction.predicted_traffic_volume,
@@ -513,8 +465,8 @@ export class DeepLearningIntegrationService {
 
       const congRec: CongestionRecord = {
         eventId,
-        roadId: corr.roadId,
-        city: corr.city,
+        junctionId: j.junctionId,
+        city: j.city,
         observedAt: obs.timestamp,
         trafficVolume: obs.traffic_volume,
         averageSpeed: obs.average_speed,
@@ -529,8 +481,8 @@ export class DeepLearningIntegrationService {
 
       const anomRec: AnomalyRecord = {
         eventId,
-        roadId: corr.roadId,
-        city: corr.city,
+        junctionId: j.junctionId,
+        city: j.city,
         observedAt: pyRes.anomaly_detection.timestamp || obs.timestamp,
         isAnomaly: pyRes.anomaly_detection.is_anomaly,
         status: pyRes.anomaly_detection.status,
@@ -546,162 +498,90 @@ export class DeepLearningIntegrationService {
         modelVersion: pyRes.anomaly_detection.model_version,
       };
 
-      // Persist & publish to Kafka result topics
       this.predictions.unshift(predRec);
       if (this.predictions.length > DeepLearningIntegrationService.MAX_RECORDS) this.predictions.pop();
-      this.recordTopicEvent('traffic-prediction-results');
 
       this.congestions.unshift(congRec);
       if (this.congestions.length > DeepLearningIntegrationService.MAX_RECORDS) this.congestions.pop();
-      this.recordTopicEvent('congestion-classification-results');
-
-      this.recordTopicEvent('deep-learning-analysis-results');
 
       if (anomRec.isAnomaly) {
-        const lastAlertAt = this.anomalyCooldown.get(corr.roadId) ?? 0;
-        if (bypassCooldown || Date.now() - lastAlertAt > DeepLearningIntegrationService.ANOMALY_DEDUP_MS) {
+        const lastAlertAt = this.anomalyCooldown.get(j.junctionId) ?? 0;
+        if (bypassCooldown || Date.now() - lastAlertAt > DeepLearningIntegrationService.ANOMALY_COOLDOWN_MS) {
           this.anomalies.unshift(anomRec);
           if (this.anomalies.length > DeepLearningIntegrationService.MAX_RECORDS) this.anomalies.pop();
-          this.anomalyCooldown.set(corr.roadId, Date.now());
-          this.recordTopicEvent('traffic-anomaly-alerts');
+          this.anomalyCooldown.set(j.junctionId, Date.now());
         }
       }
 
-      this.evaluateAdaptiveRules(corr, obs, predRec, congRec, anomRec);
-      redisCache.set('ai-overview', this.getOverview(), 4000);
+      this.updateAdvisories(j, obs, predRec, congRec, anomRec);
       this.emitUpdate(predRec, congRec, anomRec.isAnomaly ? anomRec : undefined);
 
       return { prediction: predRec, congestion: congRec, anomaly: anomRec };
     } catch (err) {
-      this.consecutiveFailures += 1;
-      this.lastError = err instanceof Error ? err.message : 'Inference call failed';
-      if (this.consecutiveFailures >= DeepLearningIntegrationService.CIRCUIT_FAILURE_THRESHOLD) {
-        this.circuitState = 'OPEN';
-        this.circuitOpenedAt = Date.now();
-      }
-      this.aiDlq.unshift({
-        roadId: corr.roadId,
-        reason: this.lastError,
-        timestamp: new Date().toISOString(),
-      });
-      if (this.aiDlq.length > 50) this.aiDlq.pop();
-      this.recordTopicEvent('traffic-ai-dlq');
+      this.online = false;
+      this.lastError = err instanceof Error ? err.message : 'Python DL request failed';
       this.emitUpdate();
       return null;
     }
   }
 
-  private evaluateAdaptiveRules(
-    corr: CorridorDef,
+  private updateAdvisories(
+    j: JunctionDef,
     obs: CorridorObservation,
     pred: PredictionRecord,
     cong: CongestionRecord,
     anom: AnomalyRecord
   ): void {
-    const newRecs: AdaptiveRecommendation[] = [];
+    const candidates: AdaptiveAdvisory[] = [];
     const ts = new Date().toISOString();
 
     if (cong.congestionLevel === 'SEVERE') {
-      newRecs.push({
+      candidates.push({
         id: crypto.randomUUID(),
-        roadId: corr.roadId,
-        city: corr.city,
+        junctionId: j.junctionId,
+        city: j.city,
         severity: 'CRITICAL',
-        ruleTriggered: 'DNN_SEVERE_CONGESTION',
-        message: `Prioritize inspection on ${corr.roadId} (${corr.city}); severe congestion detected (${Math.round(cong.confidence * 100)}% confidence). Recommend reviewing signal timing.`,
-        advisoryOnly: true,
+        ruleTriggered: 'SEVERE_CONGESTION',
+        message: `Severe congestion detected at ${j.junctionId} (${j.city}) with ${(cong.confidence * 100).toFixed(0)}% DNN confidence.`,
         timestamp: ts,
       });
-    } else if (
-      cong.congestionLevel === 'HIGH' &&
-      pred.predictedVolume > obs.traffic_volume * 1.08
-    ) {
-      const pct = Math.round(((pred.predictedVolume - obs.traffic_volume) / Math.max(1, obs.traffic_volume)) * 100);
-      newRecs.push({
+    } else if (cong.congestionLevel === 'HIGH' && pred.predictedVolume > obs.traffic_volume * 1.08) {
+      candidates.push({
         id: crypto.randomUUID(),
-        roadId: corr.roadId,
-        city: corr.city,
+        junctionId: j.junctionId,
+        city: j.city,
         severity: 'WARNING',
-        ruleTriggered: 'LSTM_RISING_DEMAND_HIGH_CONGESTION',
-        message: `Increase monitoring on ${corr.roadId}: high congestion with +${pct}% forecasted volume in next ${pred.predictionHorizonMinutes}m.`,
-        advisoryOnly: true,
+        ruleTriggered: 'RISING_DEMAND_FORECAST',
+        message: `High congestion at ${j.junctionId} with rising LSTM volume forecast (${Math.round(pred.predictedVolume)} veh).`,
         timestamp: ts,
       });
     }
 
-    if (anom.isAnomaly && obs.average_speed < 15) {
-      newRecs.push({
+    if (anom.isAnomaly) {
+      candidates.push({
         id: crypto.randomUUID(),
-        roadId: corr.roadId,
-        city: corr.city,
+        junctionId: j.junctionId,
+        city: j.city,
         severity: 'CRITICAL',
-        ruleTriggered: 'AUTOENCODER_SPEED_DROP_ANOMALY',
-        message: `Flag unusual speed reduction (${obs.average_speed} km/h) on ${corr.roadId}; Autoencoder MSE ${anom.reconstructionError.toFixed(4)} > threshold ${anom.effectiveThreshold.toFixed(4)}.`,
-        advisoryOnly: true,
+        ruleTriggered: 'ANOMALY_ALERT',
+        message: `Abnormal traffic pattern flagged at ${j.junctionId} (MSE ${anom.reconstructionError.toFixed(4)} > threshold ${anom.effectiveThreshold.toFixed(4)}).`,
         timestamp: ts,
       });
     }
 
-    if (obs.queue_length >= 22) {
-      newRecs.push({
-        id: crypto.randomUUID(),
-        roadId: corr.roadId,
-        city: corr.city,
-        severity: 'WARNING',
-        ruleTriggered: 'QUEUE_SPILLOVER_ADVISORY',
-        message: `Increasing queue length (${obs.queue_length} vehicles) on ${corr.roadId}; recommend reviewing upstream intersection cycle split.`,
-        advisoryOnly: true,
-        timestamp: ts,
-      });
-    }
-
-    for (const r of newRecs) {
-      // Avoid immediate duplicate rule spam for same corridor within 15s
-      const recentSame = this.recommendations.find(
+    for (const item of candidates) {
+      const duplicate = this.advisories.find(
         (existing) =>
-          existing.roadId === r.roadId &&
-          existing.ruleTriggered === r.ruleTriggered &&
+          existing.junctionId === item.junctionId &&
+          existing.ruleTriggered === item.ruleTriggered &&
           Date.now() - new Date(existing.timestamp).getTime() < 15000
       );
-      if (!recentSame) {
-        this.recommendations.unshift(r);
-      }
+      if (!duplicate) this.advisories.unshift(item);
     }
-    if (this.recommendations.length > 40) {
-      this.recommendations.length = 40;
-    }
+    if (this.advisories.length > 25) this.advisories.length = 25;
   }
 
-  private async callPythonAnalyzeWithRetry(payload: unknown): Promise<PyAnalyzeResponse> {
-    let lastErr: unknown;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const res = await this.fetchWithTimeout(
-          `${this.dlEngineUrl}/api/v1/analyze`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          },
-          DeepLearningIntegrationService.REQUEST_TIMEOUT_MS
-        );
-        if (!res.ok) {
-          throw new Error(`DL Engine HTTP ${res.status}`);
-        }
-        return (await res.json()) as PyAnalyzeResponse;
-      } catch (err) {
-        lastErr = err;
-        if (attempt === 0) await new Promise((r) => setTimeout(r, 200));
-      }
-    }
-    throw lastErr;
-  }
-
-  private async fetchWithTimeout(
-    url: string,
-    init: RequestInit,
-    timeoutMs: number
-  ): Promise<Response> {
+  private async fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -712,69 +592,49 @@ export class DeepLearningIntegrationService {
   }
 
   public getHealth(): AiServiceHealth {
-    const running = this.pyProcess !== null || this.modelsLoaded;
-    const status: AiServiceHealth['dlServiceStatus'] =
-      this.circuitState === 'OPEN' || !running
-        ? 'UNAVAILABLE'
-        : this.consecutiveFailures > 0
-          ? 'DEGRADED'
-          : 'ONLINE';
-
     return {
-      dlServiceStatus: status,
-      circuitBreakerState: this.circuitState,
-      consecutiveFailures: this.consecutiveFailures,
+      dlServiceStatus: this.online ? 'ONLINE' : 'UNAVAILABLE',
       lastSuccessfulInferenceAt: this.lastSuccessfulInferenceAt,
       lastError: this.lastError,
-      staleFallbackActive: status !== 'ONLINE' && this.predictions.length > 0,
       modelsLoaded: this.modelsLoaded,
-      pythonProcessManaged: this.pyManaged,
-      pythonProcessRunning: this.pyProcess !== null,
     };
   }
 
   public getOverview(): AiOverview {
-    const platformOverview = this.trafficEngine.getDashboardOverview();
-    const health = this.getHealth();
-    const isStale = health.dlServiceStatus !== 'ONLINE';
+    const platform = this.trafficEngine.getDashboardOverview();
     const latestPred = this.predictions[0];
     const latestCong = this.congestions[0];
 
-    const latestByCorridor = CORRIDORS.map((c) => {
-      const h = this.corridorHistories.get(c.roadId);
+    const latestVolumes = JUNCTIONS.map((j) => {
+      const h = this.junctionHistories.get(j.junctionId);
       return h?.[h.length - 1]?.traffic_volume ?? 0;
     });
-    const avgCurrentVol = Math.round(
-      latestByCorridor.reduce((a, b) => a + b, 0) / Math.max(1, latestByCorridor.length)
-    );
+    const avgVol = Math.round(latestVolumes.reduce((a, b) => a + b, 0) / Math.max(1, latestVolumes.length));
 
     return {
-      totalVehiclesProcessed: platformOverview.totalProcessed ?? platformOverview.trafficLoad,
-      currentTrafficVolume: latestPred ? Math.round(latestPred.currentVolume) : avgCurrentVol,
-      predictedFutureVolume: latestPred ? Math.round(latestPred.predictedVolume) : avgCurrentVol,
+      totalVehiclesProcessed: platform.totalProcessed,
+      currentTrafficVolume: latestPred ? Math.round(latestPred.currentVolume) : avgVol,
+      predictedFutureVolume: latestPred ? Math.round(latestPred.predictedVolume) : avgVol,
       currentCongestionLevel: latestCong ? latestCong.congestionLevel : 'UNKNOWN',
       activeAnomaliesCount: this.anomalies.length,
       totalObservationsAnalyzed: this.predictions.length,
-      activeJunctions: CORRIDORS.length,
-      dlServiceStatus: health.dlServiceStatus,
-      circuitBreakerState: health.circuitBreakerState,
-      stale: isStale,
+      activeJunctions: JUNCTIONS.length,
+      dlServiceStatus: this.online ? 'ONLINE' : 'UNAVAILABLE',
+      stale: !this.online,
       lastUpdatedAt: this.lastSuccessfulInferenceAt,
     };
   }
 
-  public getPredictions(roadId?: string, limit = 50): PredictionRecord[] {
-    const isStale = this.getHealth().dlServiceStatus !== 'ONLINE';
-    const filtered = roadId ? this.predictions.filter((p) => p.roadId === roadId) : this.predictions;
-    return filtered.slice(0, limit).map((p) => ({ ...p, stale: isStale }));
+  public getPredictions(junctionId?: string, limit = 40): PredictionRecord[] {
+    const list = junctionId ? this.predictions.filter((p) => p.junctionId === junctionId) : this.predictions;
+    return list.slice(0, limit).map((p) => ({ ...p, stale: !this.online }));
   }
 
-  public getCongestion(roadId?: string, limit = 50) {
-    const isStale = this.getHealth().dlServiceStatus !== 'ONLINE';
-    const filtered = roadId ? this.congestions.filter((c) => c.roadId === roadId) : this.congestions;
-    const latestPerJunction = CORRIDORS.map((c) => {
-      const latest = this.congestions.find((item) => item.roadId === c.roadId);
-      return latest ? { ...latest, stale: isStale } : null;
+  public getCongestion(junctionId?: string, limit = 40) {
+    const list = junctionId ? this.congestions.filter((c) => c.junctionId === junctionId) : this.congestions;
+    const latestPerJunction = JUNCTIONS.map((j) => {
+      const latest = this.congestions.find((c) => c.junctionId === j.junctionId);
+      return latest ? { ...latest, stale: !this.online } : null;
     }).filter(Boolean);
 
     const distribution: Record<CongestionCategory, number> = {
@@ -783,32 +643,32 @@ export class DeepLearningIntegrationService {
       HIGH: 0,
       SEVERE: 0,
     };
-    for (const item of filtered) {
+    for (const item of list) {
       distribution[item.congestionLevel] = (distribution[item.congestionLevel] || 0) + 1;
     }
 
     return {
       distribution,
       latestPerJunction,
-      history: filtered.slice(0, limit).map((c) => ({ ...c, stale: isStale })),
+      history: list.slice(0, limit).map((c) => ({ ...c, stale: !this.online })),
     };
   }
 
-  public getAnomalies(roadId?: string, limit = 50): AnomalyRecord[] {
-    const filtered = roadId ? this.anomalies.filter((a) => a.roadId === roadId) : this.anomalies;
-    return filtered.slice(0, limit);
+  public getAnomalies(junctionId?: string, limit = 40): AnomalyRecord[] {
+    const list = junctionId ? this.anomalies.filter((a) => a.junctionId === junctionId) : this.anomalies;
+    return list.slice(0, limit);
   }
 
-  public getTrafficHistory(roadId?: string) {
-    if (roadId && this.corridorHistories.has(roadId)) {
+  public getTrafficHistory(junctionId?: string) {
+    if (junctionId && this.junctionHistories.has(junctionId)) {
       return {
-        roadId,
-        observations: this.corridorHistories.get(roadId)!,
-        predictions: this.getPredictions(roadId, 30),
+        junctionId,
+        observations: this.junctionHistories.get(junctionId)!,
+        predictions: this.getPredictions(junctionId, 30),
       };
     }
     const all: Record<string, CorridorObservation[]> = {};
-    for (const [k, v] of this.corridorHistories.entries()) {
+    for (const [k, v] of this.junctionHistories.entries()) {
       all[k] = v;
     }
     return {
@@ -817,34 +677,21 @@ export class DeepLearningIntegrationService {
     };
   }
 
-  public getAnalytics() {
-    return {
-      kafkaTopics: Array.from(this.topicStats.values()),
-      recommendations: this.recommendations.slice(0, 12),
-      aiDeadLetterQueue: this.aiDlq.slice(0, 15),
-      health: this.getHealth(),
-    };
+  public getRecommendations(): AdaptiveAdvisory[] {
+    return this.advisories.slice(0, 12);
   }
 
   public async getModelPerformance() {
-    const cacheKey = 'ai-model-performance';
     try {
       const res = await this.fetchWithTimeout(`${this.dlEngineUrl}/api/v1/metrics`, { method: 'GET' }, 2000);
       if (res.ok) {
         const data = await res.json();
-        redisCache.set(cacheKey, data, 30000);
-        return { ...data, stale: false, source: 'live-python-engine' };
+        return { ...data, stale: false, source: 'python-fastapi-engine' };
       }
     } catch {
-      // Fallback to disk results or cached metrics if Python engine is temporarily offline
+      // Fallback to reading saved JSON evaluation artifacts directly from disk
     }
 
-    const cached = redisCache.get<Record<string, unknown>>(cacheKey);
-    if (cached) {
-      return { ...cached, stale: true, source: 'redis-cache-fallback' };
-    }
-
-    // Read real saved Phase 1 evaluation artifacts from disk so metrics are always real, never fabricated
     const resultsDir = path.join(this.rootDir, 'deep-learning-engine/results');
     const statsPath = path.join(this.rootDir, 'deep-learning-engine/datasets/dataset_statistics.json');
     const readJson = (p: string) => (fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf-8')) : null);
@@ -857,7 +704,7 @@ export class DeepLearningIntegrationService {
         autoencoder: readJson(path.join(resultsDir, 'autoencoder_metrics.json')),
       },
       dataset_statistics: readJson(statsPath),
-      stale: this.getHealth().dlServiceStatus !== 'ONLINE',
+      stale: !this.online,
       source: 'saved-evaluation-artifacts',
     };
   }
@@ -865,11 +712,9 @@ export class DeepLearningIntegrationService {
   public async getModelStatus() {
     try {
       const res = await this.fetchWithTimeout(`${this.dlEngineUrl}/api/v1/models/status`, { method: 'GET' }, 2000);
-      if (res.ok) {
-        return await res.json();
-      }
+      if (res.ok) return await res.json();
     } catch {
-      // Fall back to saved model_metadata.json status
+      // Fall back to saved metadata JSON
     }
 
     const metaPath = path.join(this.rootDir, 'deep-learning-engine/app/artifacts/model_metadata.json');

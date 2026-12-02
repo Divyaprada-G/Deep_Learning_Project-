@@ -89,8 +89,8 @@ export const TrafficMap: React.FC<TrafficMapProps> = ({
               <span className="ml-2 text-slate-300">
                 • Routed via <span className="font-mono text-sky-400">{servedBy}</span>
                 {failoverUsed && (
-                  <span className="ml-1.5 px-1.5 py-0.5 text-[10px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded">
-                    FAILOVER ACTIVE
+                  <span className="ml-1.5 font-mono text-amber-300">
+                    (Failover Active)
                   </span>
                 )}
               </span>

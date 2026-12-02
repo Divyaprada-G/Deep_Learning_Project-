@@ -32,7 +32,7 @@ logger = get_logger("dataset_generator")
 
 CORRIDORS = [
     {
-        "road_id": "BLR-CORR-01",
+        "junction_id": "BLR-CORR-01",
         "city": "Bengaluru",
         "state": "Karnataka",
         "region": "SOUTH",
@@ -42,7 +42,7 @@ CORRIDORS = [
         "base_demand": 1.15,
     },
     {
-        "road_id": "DEL-CORR-01",
+        "junction_id": "DEL-CORR-01",
         "city": "Delhi",
         "state": "Delhi",
         "region": "NORTH",
@@ -52,7 +52,7 @@ CORRIDORS = [
         "base_demand": 1.0,
     },
     {
-        "road_id": "MUM-CORR-01",
+        "junction_id": "MUM-CORR-01",
         "city": "Mumbai",
         "state": "Maharashtra",
         "region": "WEST",
@@ -118,7 +118,7 @@ def generate_raw_vehicle_telemetry(
             {
                 "vehicle_id": f"{corr['prefix']}-0{rng.integers(1, 10)}-{rng.integers(1000, 10000)}",
                 "timestamp": ts.isoformat(),
-                "road_id": corr["road_id"],
+                "junction_id": corr["junction_id"],
                 "city": corr["city"],
                 "state": corr["state"],
                 "region": corr["region"],
@@ -232,7 +232,7 @@ def generate_corridor_timeseries(
                 {
                     "vehicle_id": vehicle_id,
                     "timestamp": ts.isoformat(),
-                    "road_id": corr["road_id"],
+                    "junction_id": corr["junction_id"],
                     "traffic_volume": round(volume, 2),
                     "average_speed": round(speed, 2),
                     "vehicle_density": round(density, 2),

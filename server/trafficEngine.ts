@@ -1,34 +1,10 @@
 import crypto from 'node:crypto';
-import bcrypt from 'bcryptjs';
 import type {
-  AuthResponse,
   DashboardOverview,
   FaultTimelineEntry,
-  ReplicationStats,
   ServerStatus,
-  StateTrendStats,
   TrafficEvent,
 } from '../src/types/traffic.js';
-
-// In-memory Redis cache mock (matches web.md Redis stub pattern)
-const redisStore = new Map<string, { value: unknown; expiresAt: number }>();
-export const redisCache = {
-  get: <T>(key: string): T | null => {
-    const entry = redisStore.get(key);
-    if (!entry) return null;
-    if (Date.now() > entry.expiresAt) {
-      redisStore.delete(key);
-      return null;
-    }
-    return entry.value as T;
-  },
-  set: (key: string, value: unknown, ttlMs = 2000): void => {
-    redisStore.set(key, { value, expiresAt: Date.now() + ttlMs });
-  },
-  del: (key: string): void => {
-    redisStore.delete(key);
-  },
-};
 
 interface CitySpec {
   state: string;
@@ -45,156 +21,77 @@ const CITIES: CitySpec[] = [
   { state: 'Maharashtra', city: 'Mumbai', region: 'WEST', prefix: 'MH', lat: 19.0760, lon: 72.8777 },
 ];
 
-interface StorageNodeState {
+interface RegionalNode {
   serverName: string;
   region: string;
   online: boolean;
+  lastHeartbeat: number;
   events: TrafficEvent[];
-  replicatedCount: number;
-}
-
-interface StoredUser {
-  id: number;
-  username: string;
-  passwordHash: string;
-  fullName: string;
 }
 
 type StreamListener = (batch: TrafficEvent[]) => void;
 
+/**
+ * In-memory simulated regional traffic generator and simple 3-node failover engine.
+ * Note: All telemetry is synthetically simulated for demonstration purposes.
+ */
 export class TrafficPlatformEngine {
-  private readonly storageNodes = new Map<string, StorageNodeState>();
-  private readonly healthRegistry = new Map<string, ServerStatus>();
-  private readonly replicationQueues = new Map<string, TrafficEvent[]>();
-  private readonly stateAnalytics = new Map<string, TrafficEvent[]>();
+  private readonly nodes = new Map<string, RegionalNode>();
   private readonly recentEvents: TrafficEvent[] = [];
-  private readonly dlqEvents: Array<{ event: Partial<TrafficEvent>; reason: string; timestamp: number }> = [];
   private readonly faultHistory: FaultTimelineEntry[] = [];
-  private readonly users = new Map<string, StoredUser>();
   private readonly streamListeners = new Set<StreamListener>();
 
   private totalProcessed = 0;
-  private totalReplicated = 0;
   private lastSecondCount = 0;
-  private nextUserId = 1;
   private simulatorTimer?: NodeJS.Timeout;
-  private heartbeatTimer?: NodeJS.Timeout;
-  private healthCheckTimer?: NodeJS.Timeout;
-  private replicationTimer?: NodeJS.Timeout;
 
-  private static readonly MAX_NODE_EVENTS = 4000;
-  private static readonly MAX_ANALYTICS_PER_STATE = 5000;
-  private static readonly MAX_RECENT_EVENTS = 300;
-  private static readonly HEARTBEAT_TIMEOUT_MS = 15000;
+  private static readonly MAX_NODE_EVENTS = 1500;
+  private static readonly MAX_RECENT_EVENTS = 250;
 
   constructor() {
-    this.initNodes();
-    this.initUsers();
-    this.seedInitialTelemetry();
-  }
-
-  private initNodes(): void {
-    const defs = [
+    const now = Date.now();
+    for (const def of [
       { name: 'server-blr', region: 'SOUTH' },
       { name: 'server-del', region: 'NORTH' },
       { name: 'server-mum', region: 'WEST' },
-    ];
-
-    const now = Date.now();
-    for (const d of defs) {
-      this.storageNodes.set(d.name, {
-        serverName: d.name,
-        region: d.region,
+    ]) {
+      this.nodes.set(def.name, {
+        serverName: def.name,
+        region: def.region,
         online: true,
-        events: [],
-        replicatedCount: 0,
-      });
-      this.healthRegistry.set(d.name, {
-        serverName: d.name,
-        region: d.region,
-        status: 'ACTIVE',
         lastHeartbeat: now,
+        events: [],
       });
     }
 
-    this.replicationQueues.set('DELHI', []);
-    this.replicationQueues.set('MUMBAI', []);
-
-    this.stateAnalytics.set('Karnataka', []);
-    this.stateAnalytics.set('Delhi', []);
-    this.stateAnalytics.set('Maharashtra', []);
-  }
-
-  private initUsers(): void {
-    const hash = bcrypt.hashSync('admin123', 8);
-    this.users.set('operator', {
-      id: this.nextUserId++,
-      username: 'operator',
-      passwordHash: hash,
-      fullName: 'Traffic Operations Lead',
-    });
-  }
-
-  private seedInitialTelemetry(): void {
-    // Seed realistic initial state (matching 10k+ scale metric without slow startup)
-    for (let i = 0; i < 18; i++) {
-      const batch = this.generateBatch(140);
-      this.ingestBatch(batch, false);
+    // Seed initial simulated events so the map and dashboard populate immediately
+    for (let i = 0; i < 10; i++) {
+      this.ingestBatch(this.generateBatch(120), false);
     }
   }
 
   public start(): void {
     if (this.simulatorTimer) return;
-
-    // 1. Producer simulator every 1000ms
     this.simulatorTimer = setInterval(() => {
-      const batchSize = 100 + Math.floor(Math.random() * 100);
-      const batch = this.generateBatch(batchSize);
-      this.ingestBatch(batch, true);
-    }, 1000);
-
-    // 2. Storage node heartbeats every 5000ms
-    this.heartbeatTimer = setInterval(() => {
+      const batchSize = 90 + Math.floor(Math.random() * 80);
+      this.ingestBatch(this.generateBatch(batchSize), true);
       const now = Date.now();
-      for (const node of this.storageNodes.values()) {
-        if (node.online) {
-          this.processHeartbeat({
-            serverName: node.serverName,
-            region: node.region,
-            status: 'ACTIVE',
-            lastHeartbeat: now,
-          });
-        }
+      for (const node of this.nodes.values()) {
+        if (node.online) node.lastHeartbeat = now;
       }
-    }, 5000);
-
-    // 3. Fault detector check every 2000ms (15s timeout or instant failure tracking)
-    this.healthCheckTimer = setInterval(() => {
-      this.checkServerHealth();
-    }, 2000);
-
-    // 4. Replication manager push every 5000ms (BLR -> DEL -> MUM)
-    this.replicationTimer = setInterval(() => {
-      this.pushReplication();
-    }, 5000);
+    }, 1000);
   }
 
   public stop(): void {
-    if (this.simulatorTimer) clearInterval(this.simulatorTimer);
-    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
-    if (this.healthCheckTimer) clearInterval(this.healthCheckTimer);
-    if (this.replicationTimer) clearInterval(this.replicationTimer);
-    this.simulatorTimer = undefined;
-    this.heartbeatTimer = undefined;
-    this.healthCheckTimer = undefined;
-    this.replicationTimer = undefined;
+    if (this.simulatorTimer) {
+      clearInterval(this.simulatorTimer);
+      this.simulatorTimer = undefined;
+    }
   }
 
   public subscribeStream(listener: StreamListener): () => void {
     this.streamListeners.add(listener);
-    return () => {
-      this.streamListeners.delete(listener);
-    };
+    return () => this.streamListeners.delete(listener);
   }
 
   private generateBatch(batchSize: number): TrafficEvent[] {
@@ -202,14 +99,11 @@ export class TrafficPlatformEngine {
     const now = Date.now();
 
     for (let i = 0; i < batchSize; i++) {
-      // Skew 60% Bengaluru / Karnataka, 20% Delhi, 20% Mumbai
       const r = Math.random();
-      const idx = r < 0.6 ? 0 : r < 0.8 ? 1 : 2;
-      const spec = CITIES[idx];
-
+      const spec = r < 0.55 ? CITIES[0] : r < 0.78 ? CITIES[1] : CITIES[2];
       const lat = spec.lat + (Math.random() - 0.5) * 0.12;
       const lon = spec.lon + (Math.random() - 0.5) * 0.12;
-      const speed = Math.floor(Math.random() * 100);
+      const speed = Math.floor(Math.random() * 95);
       const congestionLevel =
         speed < 20
           ? Math.floor(Math.random() * 30) + 70
@@ -233,230 +127,76 @@ export class TrafficPlatformEngine {
     return batch;
   }
 
-  // Ingestion Service + Event Bus fan-out
-  public ingestBatch(events: Partial<TrafficEvent>[], broadcast = true): { accepted: number; rejected: number } {
-    if (!Array.isArray(events) || events.length === 0) {
-      return { accepted: 0, rejected: 0 };
-    }
-
-    const validBatch: TrafficEvent[] = [];
-
-    for (const raw of events) {
-      if (
-        !raw.vehicleId ||
-        typeof raw.vehicleId !== 'string' ||
-        raw.vehicleId.trim().length === 0 ||
-        typeof raw.latitude !== 'number' ||
-        typeof raw.longitude !== 'number' ||
-        typeof raw.speed !== 'number' ||
-        raw.speed < 0
-      ) {
-        this.dlqEvents.unshift({
-          event: raw,
-          reason: 'Validation failed: missing vehicleId or invalid telemetry fields',
-          timestamp: Date.now(),
-        });
-        if (this.dlqEvents.length > 200) this.dlqEvents.pop();
-        continue;
+  private ingestBatch(events: TrafficEvent[], broadcast = true): void {
+    for (const ev of events) {
+      this.recentEvents.unshift(ev);
+      if (this.recentEvents.length > TrafficPlatformEngine.MAX_RECENT_EVENTS) {
+        this.recentEvents.pop();
       }
-
-      const event: TrafficEvent = {
-        eventId: raw.eventId || crypto.randomUUID(),
-        vehicleId: raw.vehicleId,
-        state: raw.state || 'Karnataka',
-        city: raw.city || 'Bengaluru',
-        region: raw.region || 'SOUTH',
-        latitude: raw.latitude,
-        longitude: raw.longitude,
-        speed: raw.speed,
-        congestionLevel: typeof raw.congestionLevel === 'number' ? raw.congestionLevel : 25,
-        timestamp: raw.timestamp || Date.now(),
-      };
-
-      validBatch.push(event);
-      this.dispatchEvent(event);
+      for (const node of this.nodes.values()) {
+        if (node.online && (node.region === ev.region || node.serverName === 'server-del')) {
+          node.events.unshift(ev);
+          if (node.events.length > TrafficPlatformEngine.MAX_NODE_EVENTS) {
+            node.events.pop();
+          }
+        }
+      }
     }
 
-    this.lastSecondCount = validBatch.length;
-    this.totalProcessed += validBatch.length;
+    this.lastSecondCount = events.length;
+    this.totalProcessed += events.length;
 
-    if (broadcast && validBatch.length > 0) {
+    if (broadcast && events.length > 0) {
+      const sample = events.slice(0, 20);
       for (const listener of this.streamListeners) {
-        listener(validBatch.slice(0, 25));
-      }
-    }
-
-    return { accepted: validBatch.length, rejected: events.length - validBatch.length };
-  }
-
-  private dispatchEvent(event: TrafficEvent): void {
-    // 1. Gateway recent events buffer
-    this.recentEvents.unshift(event);
-    if (this.recentEvents.length > TrafficPlatformEngine.MAX_RECENT_EVENTS) {
-      this.recentEvents.pop();
-    }
-
-    // 2. Regional Storage Node consumers
-    for (const node of this.storageNodes.values()) {
-      if (node.online && node.region === event.region) {
-        node.events.unshift(event);
-        if (node.events.length > TrafficPlatformEngine.MAX_NODE_EVENTS) {
-          node.events.pop();
-        }
-      }
-    }
-
-    // 3. Replication Manager consumer (BLR -> DEL, DEL -> MUM)
-    if (event.region === 'SOUTH') {
-      const q = this.replicationQueues.get('DELHI')!;
-      q.push(event);
-      if (q.length > 1000) q.shift();
-    } else if (event.region === 'NORTH') {
-      const q = this.replicationQueues.get('MUMBAI')!;
-      q.push(event);
-      if (q.length > 1000) q.shift();
-    }
-
-    // 4. Analytics Engine consumer
-    if (!this.stateAnalytics.has(event.state)) {
-      this.stateAnalytics.set(event.state, []);
-    }
-    const stateList = this.stateAnalytics.get(event.state)!;
-    stateList.unshift(event);
-    if (stateList.length > TrafficPlatformEngine.MAX_ANALYTICS_PER_STATE) {
-      stateList.pop();
-    }
-  }
-
-  private pushReplication(): void {
-    this.replicateToTarget('DELHI', 'server-del');
-    this.replicateToTarget('MUMBAI', 'server-mum');
-  }
-
-  private replicateToTarget(queueName: string, targetServerName: string): void {
-    const queue = this.replicationQueues.get(queueName);
-    const targetNode = this.storageNodes.get(targetServerName);
-    if (!queue || queue.length === 0 || !targetNode || !targetNode.online) {
-      return;
-    }
-
-    const batch = queue.splice(0, queue.length);
-    for (const evt of batch) {
-      targetNode.events.unshift(evt);
-      if (targetNode.events.length > TrafficPlatformEngine.MAX_NODE_EVENTS) {
-        targetNode.events.pop();
-      }
-    }
-    targetNode.replicatedCount += batch.length;
-    this.totalReplicated += batch.length;
-  }
-
-  public processHeartbeat(status: ServerStatus): void {
-    const existing = this.healthRegistry.get(status.serverName);
-    if (existing && existing.status === 'FAILED') {
-      this.recordFaultEvent(
-        status.serverName,
-        'RECOVERED',
-        `${status.serverName} heartbeat restored (${status.region}). Rejoining active cluster.`
-      );
-    }
-    this.healthRegistry.set(status.serverName, {
-      ...status,
-      status: 'ACTIVE',
-      lastHeartbeat: status.lastHeartbeat || Date.now(),
-    });
-  }
-
-  private checkServerHealth(): void {
-    const now = Date.now();
-    for (const server of this.healthRegistry.values()) {
-      const node = this.storageNodes.get(server.serverName);
-      const isOnline = node ? node.online : true;
-      if (!isOnline || now - server.lastHeartbeat > TrafficPlatformEngine.HEARTBEAT_TIMEOUT_MS) {
-        if (server.status !== 'FAILED') {
-          server.status = 'FAILED';
-          this.recordFaultEvent(
-            server.serverName,
-            'FAILED',
-            `${server.serverName} (${server.region}) heartbeat timeout. Automatic regional failover activated.`
-          );
-        }
-      } else if (server.status === 'FAILED') {
-        server.status = 'ACTIVE';
-        this.recordFaultEvent(
-          server.serverName,
-          'RECOVERED',
-          `${server.serverName} (${server.region}) recovered and marked ACTIVE.`
-        );
+        listener(sample);
       }
     }
   }
 
-  private recordFaultEvent(
-    serverName: string,
-    event: FaultTimelineEntry['event'],
-    message: string
-  ): void {
+  public stopNode(serverName: string): ServerStatus | null {
+    const node = this.nodes.get(serverName);
+    if (!node) return null;
+    node.online = false;
     this.faultHistory.unshift({
       id: crypto.randomUUID(),
       serverName,
-      event,
-      message,
+      event: 'FAILED',
+      message: `Simulated node ${serverName} (${node.region}) stopped. Requests fail over to an active node.`,
       timestamp: Date.now(),
     });
-    if (this.faultHistory.length > 50) {
-      this.faultHistory.pop();
-    }
-    redisCache.del('overview');
-  }
-
-  // Chaos testing controls (mirrors docker stop/start server-blr)
-  public stopNode(serverName: string): ServerStatus | null {
-    const node = this.storageNodes.get(serverName);
-    const status = this.healthRegistry.get(serverName);
-    if (!node || !status) return null;
-
-    node.online = false;
-    status.status = 'FAILED';
-    this.recordFaultEvent(
-      serverName,
-      'FAILED',
-      `Node ${serverName} (${node.region}) stopped. Rerouting regional traffic to healthy fallback node.`
-    );
-    return this.enrichStatus(status);
+    if (this.faultHistory.length > 30) this.faultHistory.pop();
+    return this.toServerStatus(node);
   }
 
   public startNode(serverName: string): ServerStatus | null {
-    const node = this.storageNodes.get(serverName);
-    const status = this.healthRegistry.get(serverName);
-    if (!node || !status) return null;
-
+    const node = this.nodes.get(serverName);
+    if (!node) return null;
     node.online = true;
-    status.lastHeartbeat = Date.now();
-    status.status = 'ACTIVE';
-    this.recordFaultEvent(
+    node.lastHeartbeat = Date.now();
+    this.faultHistory.unshift({
+      id: crypto.randomUUID(),
       serverName,
-      'RECOVERED',
-      `Node ${serverName} (${node.region}) started and rejoined active routing pool.`
-    );
-    return this.enrichStatus(status);
+      event: 'RECOVERED',
+      message: `Simulated node ${serverName} (${node.region}) restored to active pool.`,
+      timestamp: Date.now(),
+    });
+    if (this.faultHistory.length > 30) this.faultHistory.pop();
+    return this.toServerStatus(node);
   }
 
-  private enrichStatus(s: ServerStatus): ServerStatus {
-    const node = this.storageNodes.get(s.serverName);
+  private toServerStatus(node: RegionalNode): ServerStatus {
     return {
-      ...s,
-      storedCount: node ? node.events.length : 0,
-      replicatedCount: node ? node.replicatedCount : 0,
+      serverName: node.serverName,
+      region: node.region,
+      status: node.online ? 'ACTIVE' : 'FAILED',
+      lastHeartbeat: node.lastHeartbeat,
+      storedCount: node.events.length,
     };
   }
 
   public getServersStatus(): ServerStatus[] {
-    return Array.from(this.healthRegistry.values()).map((s) => this.enrichStatus(s));
-  }
-
-  public getFaults(): ServerStatus[] {
-    return this.getServersStatus().filter((s) => s.status === 'FAILED');
+    return Array.from(this.nodes.values()).map((n) => this.toServerStatus(n));
   }
 
   public getFaultHistory(): FaultTimelineEntry[] {
@@ -486,10 +226,11 @@ export class TrafficPlatformEngine {
     }
 
     for (const candidateName of order) {
-      const health = this.healthRegistry.get(candidateName);
-      const node = this.storageNodes.get(candidateName);
-      if (health?.status === 'ACTIVE' && node?.online) {
-        const events = node.events.filter((e) => e.state.toLowerCase() === normalized).slice(0, 100);
+      const node = this.nodes.get(candidateName);
+      if (node?.online) {
+        const events = node.events
+          .filter((e) => e.state.toLowerCase() === normalized)
+          .slice(0, 100);
         return {
           events,
           servedBy: candidateName,
@@ -507,172 +248,20 @@ export class TrafficPlatformEngine {
     };
   }
 
-  public getAnalyticsTrends(timeframe: 'today' | 'week' | 'month' = 'today'): Record<string, StateTrendStats> {
-    const multiplier = timeframe === 'month' ? 28 : timeframe === 'week' ? 7 : 1;
-    const speedOffset = timeframe === 'month' ? -2.4 : timeframe === 'week' ? -1.1 : 0;
-    const trends: Record<string, StateTrendStats> = {};
-
-    for (const [state, events] of this.stateAnalytics.entries()) {
-      const count = events.length;
-      const avgSpeed =
-        count > 0
-          ? events.reduce((acc, e) => acc + e.speed, 0) / count + speedOffset
-          : 0;
-      const avgCongestion =
-        count > 0
-          ? events.reduce((acc, e) => acc + e.congestionLevel, 0) / count
-          : 0;
-      const bottlenecks = events.filter((e) => e.congestionLevel >= 70).length;
-
-      trends[state] = {
-        totalVehicles: count * multiplier,
-        averageSpeed: Number(Math.max(0, avgSpeed).toFixed(1)),
-        averageCongestion: Number(avgCongestion.toFixed(1)),
-        bottleneckCount: bottlenecks * multiplier,
-      };
-    }
-
-    return trends;
-  }
-
-  public getKarnatakaAnalytics(timeframe: 'today' | 'week' | 'month' = 'today'): StateTrendStats {
-    const trends = this.getAnalyticsTrends(timeframe);
-    return trends['Karnataka'] || { totalVehicles: 0, averageSpeed: 0, averageCongestion: 0, bottleneckCount: 0 };
-  }
-
   public getDashboardOverview(): DashboardOverview {
-    const cached = redisCache.get<DashboardOverview>('overview');
-    if (cached) return cached;
-
     const statuses = this.getServersStatus();
     const activeServers = statuses.filter((s) => s.status === 'ACTIVE').length;
-    const failures = statuses.filter((s) => s.status === 'FAILED').length;
-    const trends = this.getAnalyticsTrends('today');
+    const failures = statuses.length - activeServers;
+    const systemHealth = `${Math.round((activeServers * 100) / Math.max(1, statuses.length))}%`;
 
-    let trafficLoad = 0;
-    for (const stats of Object.values(trends)) {
-      trafficLoad += stats.totalVehicles;
-    }
-
-    const totalServers = activeServers + failures;
-    const systemHealth =
-      failures === 0 ? '100%' : `${Math.round((activeServers * 100) / Math.max(1, totalServers))}%`;
-
-    const overview: DashboardOverview = {
-      trafficLoad,
+    return {
+      trafficLoad: this.totalProcessed,
       activeServers,
       failures,
-      alerts: failures > 0 ? 'Server Down! Tracking Failover' : 'All Systems Normal',
+      alerts: failures > 0 ? 'Simulated Node Offline (Failover Active)' : 'All Simulated Nodes Active',
       systemHealth,
       eventsPerSecond: this.lastSecondCount,
-      dlqCount: this.dlqEvents.length,
       totalProcessed: this.totalProcessed,
-    };
-
-    redisCache.set('overview', overview, 1500);
-    return overview;
-  }
-
-  public getReplicationStats(): ReplicationStats {
-    const delOnline = this.storageNodes.get('server-del')?.online ?? false;
-    const mumOnline = this.storageNodes.get('server-mum')?.online ?? false;
-    const blrOnline = this.storageNodes.get('server-blr')?.online ?? false;
-
-    const blrToDel = !blrOnline ? 'Source Offline' : delOnline ? 'Synced' : 'Buffering (DEL Down)';
-    const delToMum = !delOnline ? 'Source Offline' : mumOnline ? 'Synced' : 'Buffering (MUM Down)';
-    const healthy = blrToDel === 'Synced' && delToMum === 'Synced';
-
-    return {
-      status: healthy ? 'Healthy' : 'Degraded (Failover Buffering)',
-      'BLR->DEL': blrToDel,
-      'DEL->MUM': delToMum,
-      queuedForDelhi: this.replicationQueues.get('DELHI')?.length ?? 0,
-      queuedForMumbai: this.replicationQueues.get('MUMBAI')?.length ?? 0,
-      totalReplicated: this.totalReplicated,
-    };
-  }
-
-  public getDlqEvents() {
-    return this.dlqEvents;
-  }
-
-  public getStorageNodeData(nodeName: string): TrafficEvent[] | null {
-    const node = this.storageNodes.get(nodeName);
-    if (!node || !node.online) return null;
-    return node.events.slice(0, 100);
-  }
-
-  public getStorageNodeDataByState(nodeName: string, state: string): TrafficEvent[] | null {
-    const node = this.storageNodes.get(nodeName);
-    if (!node || !node.online) return null;
-    return node.events.filter((e) => e.state.toLowerCase() === state.toLowerCase()).slice(0, 100);
-  }
-
-  public replicateToNode(nodeName: string, events: TrafficEvent[]): boolean {
-    const node = this.storageNodes.get(nodeName);
-    if (!node || !node.online) return false;
-    for (const e of events) {
-      node.events.unshift(e);
-      if (node.events.length > TrafficPlatformEngine.MAX_NODE_EVENTS) {
-        node.events.pop();
-      }
-    }
-    node.replicatedCount += events.length;
-    this.totalReplicated += events.length;
-    return true;
-  }
-
-  public async signup(username: string, password: string, fullName: string): Promise<{ status: number; body: AuthResponse }> {
-    const cleanUsername = username?.trim();
-    const cleanName = fullName?.trim();
-    if (!cleanUsername || !password || !cleanName) {
-      return {
-        status: 400,
-        body: { success: false, message: 'Username, password, and full name are required', username: null },
-      };
-    }
-
-    if (this.users.has(cleanUsername)) {
-      return {
-        status: 400,
-        body: { success: false, message: 'Username already exists', username: null },
-      };
-    }
-
-    const passwordHash = await bcrypt.hash(password, 8);
-    this.users.set(cleanUsername, {
-      id: this.nextUserId++,
-      username: cleanUsername,
-      passwordHash,
-      fullName: cleanName,
-    });
-
-    return {
-      status: 200,
-      body: { success: true, message: 'Account created successfully', username: cleanUsername },
-    };
-  }
-
-  public async login(username: string, password: string): Promise<{ status: number; body: AuthResponse }> {
-    const user = this.users.get(username?.trim());
-    if (!user || !password) {
-      return {
-        status: 401,
-        body: { success: false, message: 'Invalid username or password', username: null },
-      };
-    }
-
-    const valid = await bcrypt.compare(password, user.passwordHash);
-    if (!valid) {
-      return {
-        status: 401,
-        body: { success: false, message: 'Invalid username or password', username: null },
-      };
-    }
-
-    return {
-      status: 200,
-      body: { success: true, message: 'Login successful', username: user.username },
     };
   }
 }

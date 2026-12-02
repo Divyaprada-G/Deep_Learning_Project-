@@ -21,7 +21,7 @@ def _sample_corridor_df(n_per_corridor: int = 30) -> pd.DataFrame:
                 {
                     "vehicle_id": f"KA-01-{1000 + i}",
                     "timestamp": pd.Timestamp("2026-11-01T00:00:00Z") + pd.Timedelta(minutes=5 * i),
-                    "road_id": road,
+                    "junction_id": road,
                     "traffic_volume": 120.0 + i * 2.0,
                     "average_speed": max(10.0, 60.0 - i * 0.5),
                     "vehicle_density": 20.0 + i * 0.8,
@@ -62,10 +62,10 @@ def test_chronological_split_and_sliding_window_creation():
 
     # Ensure strictly chronological order per corridor
     for road in ["BLR-CORR-01", "DEL-CORR-01"]:
-        max_train_ts = train_df[train_df["road_id"] == road]["timestamp"].max()
-        min_val_ts = val_df[val_df["road_id"] == road]["timestamp"].min()
-        max_val_ts = val_df[val_df["road_id"] == road]["timestamp"].max()
-        min_test_ts = test_df[test_df["road_id"] == road]["timestamp"].min()
+        max_train_ts = train_df[train_df["junction_id"] == road]["timestamp"].max()
+        min_val_ts = val_df[val_df["junction_id"] == road]["timestamp"].min()
+        max_val_ts = val_df[val_df["junction_id"] == road]["timestamp"].max()
+        min_test_ts = test_df[test_df["junction_id"] == road]["timestamp"].min()
         assert max_train_ts < min_val_ts
         assert max_val_ts < min_test_ts
 

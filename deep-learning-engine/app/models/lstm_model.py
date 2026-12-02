@@ -51,7 +51,6 @@ def predict_with_mc_dropout(
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Run vectorized Monte Carlo Dropout forward passes for epistemic uncertainty estimation."""
     x_tensor = tf.convert_to_tensor(X, dtype=tf.float32)
-    batch_size = tf.shape(x_tensor)[0]
     tiled = tf.repeat(x_tensor, repeats=n_samples, axis=0)
     preds = model(tiled, training=True).numpy().reshape(int(X.shape[0]), n_samples)
     return np.mean(preds, axis=1), np.std(preds, axis=1)

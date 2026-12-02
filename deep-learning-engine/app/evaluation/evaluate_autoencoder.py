@@ -117,7 +117,7 @@ def evaluate_autoencoder_model() -> dict:
         examples.append(
             {
                 "timestamp": str(row["timestamp"]),
-                "road_id": str(row["road_id"]),
+                "junction_id": str(row["junction_id"] if "junction_id" in row else row["road_id"]),
                 "traffic_volume": float(row["traffic_volume"]),
                 "average_speed": float(row["average_speed"]),
                 "vehicle_density": float(row["vehicle_density"]),

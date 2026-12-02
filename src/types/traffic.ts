@@ -14,10 +14,9 @@ export interface TrafficEvent {
 export interface ServerStatus {
   serverName: 'server-blr' | 'server-del' | 'server-mum' | string;
   region: 'SOUTH' | 'NORTH' | 'WEST' | string;
-  status: 'ACTIVE' | 'WARNING' | 'FAILED';
+  status: 'ACTIVE' | 'FAILED';
   lastHeartbeat: number;
-  storedCount?: number;
-  replicatedCount?: number;
+  storedCount: number;
 }
 
 export interface DashboardOverview {
@@ -26,50 +25,22 @@ export interface DashboardOverview {
   failures: number;
   alerts: string;
   systemHealth: string;
-  eventsPerSecond?: number;
-  dlqCount?: number;
-  totalProcessed?: number;
-}
-
-export interface StateTrendStats {
-  totalVehicles: number;
-  averageSpeed: number;
-  averageCongestion: number;
-  bottleneckCount?: number;
-}
-
-export interface ReplicationStats {
-  status: string;
-  'BLR->DEL': string;
-  'DEL->MUM': string;
-  queuedForDelhi?: number;
-  queuedForMumbai?: number;
-  totalReplicated?: number;
+  eventsPerSecond: number;
+  totalProcessed: number;
 }
 
 export interface FaultTimelineEntry {
   id: string;
   serverName: string;
-  event: 'FAILED' | 'RECOVERED' | 'FAILOVER_TRIGGERED';
+  event: 'FAILED' | 'RECOVERED';
   message: string;
   timestamp: number;
 }
 
-export interface AuthResponse {
-  success: boolean;
-  message: string;
-  username: string | null;
-}
-
-// =========================================================================
-// PHASE 2: DEEP LEARNING INTEGRATION TYPES
-// =========================================================================
-
 export type CongestionCategory = 'LOW' | 'MODERATE' | 'HIGH' | 'SEVERE';
-export type CircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
 
 export interface CorridorObservation {
-  roadId: string;
+  junctionId: string;
   city: string;
   state: string;
   region: string;
@@ -83,7 +54,7 @@ export interface CorridorObservation {
 
 export interface PredictionRecord {
   eventId: string;
-  roadId: string;
+  junctionId: string;
   city: string;
   observedAt: string;
   currentVolume: number;
@@ -99,7 +70,7 @@ export interface PredictionRecord {
 
 export interface CongestionRecord {
   eventId: string;
-  roadId: string;
+  junctionId: string;
   city: string;
   observedAt: string;
   trafficVolume: number;
@@ -115,7 +86,7 @@ export interface CongestionRecord {
 
 export interface AnomalyRecord {
   eventId: string;
-  roadId: string;
+  junctionId: string;
   city: string;
   observedAt: string;
   isAnomaly: boolean;
@@ -132,27 +103,21 @@ export interface AnomalyRecord {
   modelVersion: string;
 }
 
-export interface AdaptiveRecommendation {
+export interface AdaptiveAdvisory {
   id: string;
-  roadId: string;
+  junctionId: string;
   city: string;
   severity: 'INFO' | 'WARNING' | 'CRITICAL';
   ruleTriggered: string;
   message: string;
-  advisoryOnly: boolean;
   timestamp: string;
 }
 
 export interface AiServiceHealth {
-  dlServiceStatus: 'ONLINE' | 'DEGRADED' | 'UNAVAILABLE';
-  circuitBreakerState: CircuitState;
-  consecutiveFailures: number;
+  dlServiceStatus: 'ONLINE' | 'UNAVAILABLE';
   lastSuccessfulInferenceAt: string | null;
   lastError: string | null;
-  staleFallbackActive: boolean;
   modelsLoaded: boolean;
-  pythonProcessManaged: boolean;
-  pythonProcessRunning: boolean;
 }
 
 export interface AiOverview {
@@ -164,13 +129,6 @@ export interface AiOverview {
   totalObservationsAnalyzed: number;
   activeJunctions: number;
   dlServiceStatus: AiServiceHealth['dlServiceStatus'];
-  circuitBreakerState: CircuitState;
   stale: boolean;
   lastUpdatedAt: string | null;
-}
-
-export interface KafkaTopicStats {
-  topic: string;
-  publishedCount: number;
-  lastEventAt: string | null;
 }

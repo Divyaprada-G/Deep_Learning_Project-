@@ -25,7 +25,7 @@ logger = get_logger("dataset_validator")
 REQUIRED_COLUMNS = [
     "vehicle_id",
     "timestamp",
-    "road_id",
+    "junction_id",
     "traffic_volume",
     "average_speed",
     "vehicle_density",
@@ -75,7 +75,7 @@ def validate_corridor_dataset(csv_path: Path = PROCESSED_CORRIDOR_CSV) -> dict:
         "raw_telemetry_rows": int(len(pd.read_csv(RAW_TELEMETRY_CSV))) if RAW_TELEMETRY_CSV.exists() else 0,
         "corridor_rows_raw": int(len(df)),
         "duplicate_rows": duplicate_count,
-        "corridors": sorted(df["road_id"].dropna().unique().tolist()),
+        "corridors": sorted(df["junction_id"].dropna().unique().tolist()),
         "congestion_distribution": class_dist,
         "anomaly_distribution": anomaly_dist,
         "feature_statistics": feature_stats,

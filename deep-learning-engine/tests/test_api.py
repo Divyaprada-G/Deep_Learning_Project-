@@ -15,7 +15,7 @@ def _valid_sequence(length: int = 12):
             "vehicle_density": 48.0,
             "queue_length": 15.0,
             "timestamp": (base + timedelta(minutes=5 * i)).isoformat(),
-            "road_id": "BLR-CORR-01",
+            "junction_id": "BLR-CORR-01",
         }
         for i in range(length)
     ]
