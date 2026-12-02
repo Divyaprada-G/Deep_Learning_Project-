@@ -3,6 +3,7 @@ export type CongestionCategory = 'LOW' | 'MODERATE' | 'HIGH' | 'SEVERE';
 export interface TrafficEvent {
   eventId: string;
   vehicleId: string;
+  vehicleType?: 'CAR' | 'BUS' | 'TRUCK' | 'MOTORBIKE';
   junctionId: string;
   state: 'Karnataka' | 'Delhi' | 'Maharashtra' | string;
   city: 'Bengaluru' | 'Delhi' | 'Mumbai' | string;

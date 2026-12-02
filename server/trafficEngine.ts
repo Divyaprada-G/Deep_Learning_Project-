@@ -6,13 +6,11 @@ import type {
   ServerStatus,
   TrafficEvent,
 } from '../src/types/traffic.js';
-
-interface RoadSegmentSpec {
-  startLat: number;
-  startLon: number;
-  endLat: number;
-  endLon: number;
-}
+import {
+  ROAD_CORRIDORS,
+  interpolateCorridorPoint,
+  type RoadCorridorDef,
+} from '../src/data/corridors.js';
 
 interface CitySpec {
   state: string;
@@ -20,9 +18,7 @@ interface CitySpec {
   junctionId: string;
   region: string;
   prefix: string;
-  lat: number;
-  lon: number;
-  corridors: RoadSegmentSpec[];
+  corridors: RoadCorridorDef[];
 }
 
 const CITIES: CitySpec[] = [
@@ -32,13 +28,7 @@ const CITIES: CitySpec[] = [
     junctionId: 'BLR-CORR-01',
     region: 'SOUTH',
     prefix: 'KA',
-    lat: 12.9716,
-    lon: 77.5946,
-    corridors: [
-      { startLat: 12.9172, startLon: 77.6228, endLat: 12.9716, endLon: 77.5946 }, // Silk Board -> MG Road
-      { startLat: 12.9716, startLon: 77.5946, endLat: 13.0358, endLon: 77.5970 }, // MG Road -> Hebbal
-      { startLat: 12.9562, startLon: 77.7019, endLat: 12.9716, endLon: 77.5946 }, // Marathahalli -> MG Road
-    ],
+    corridors: ROAD_CORRIDORS.filter((c) => c.city === 'Bengaluru'),
   },
   {
     state: 'Delhi',
@@ -46,13 +36,7 @@ const CITIES: CitySpec[] = [
     junctionId: 'DEL-CORR-01',
     region: 'NORTH',
     prefix: 'DL',
-    lat: 28.6315,
-    lon: 77.2167,
-    corridors: [
-      { startLat: 28.5672, startLon: 77.2100, endLat: 28.6315, endLon: 77.2167 }, // AIIMS -> Connaught Place
-      { startLat: 28.6315, startLon: 77.2167, endLat: 28.6692, endLon: 77.2290 }, // CP -> Kashmere Gate
-      { startLat: 28.5921, startLon: 77.0460, endLat: 28.6315, endLon: 77.2167 }, // Dwarka Link -> CP
-    ],
+    corridors: ROAD_CORRIDORS.filter((c) => c.city === 'Delhi'),
   },
   {
     state: 'Maharashtra',
@@ -60,14 +44,17 @@ const CITIES: CitySpec[] = [
     junctionId: 'MUM-CORR-01',
     region: 'WEST',
     prefix: 'MH',
-    lat: 19.0760,
-    lon: 72.8777,
-    corridors: [
-      { startLat: 18.9220, startLon: 72.8347, endLat: 19.0178, endLon: 72.8478 }, // Colaba -> Dadar
-      { startLat: 19.0178, startLon: 72.8478, endLat: 19.0760, endLon: 72.8777 }, // Dadar -> BKC / Kurla
-      { startLat: 19.0760, startLon: 72.8777, endLat: 19.1663, endLon: 72.8526 }, // BKC -> Goregaon WEH
-    ],
+    corridors: ROAD_CORRIDORS.filter((c) => c.city === 'Mumbai'),
   },
+];
+
+const VEHICLE_TYPES: Array<NonNullable<TrafficEvent['vehicleType']>> = [
+  'CAR',
+  'CAR',
+  'CAR',
+  'MOTORBIKE',
+  'BUS',
+  'TRUCK',
 ];
 
 interface RegionalNode {
@@ -151,11 +138,11 @@ export class TrafficPlatformEngine {
       const r = Math.random();
       const spec = r < 0.55 ? CITIES[0] : r < 0.78 ? CITIES[1] : CITIES[2];
       const seg = spec.corridors[Math.floor(Math.random() * spec.corridors.length)];
-      const t = Math.random();
-      const jitterLat = (Math.random() - 0.5) * 0.0045;
-      const jitterLon = (Math.random() - 0.5) * 0.0045;
-      const lat = seg.startLat + (seg.endLat - seg.startLat) * t + jitterLat;
-      const lon = seg.startLon + (seg.endLon - seg.startLon) * t + jitterLon;
+      const pt = interpolateCorridorPoint(seg.coords, Math.random());
+      const jitterLat = (Math.random() - 0.5) * 0.0012;
+      const jitterLon = (Math.random() - 0.5) * 0.0012;
+      const lat = pt.lat + jitterLat;
+      const lon = pt.lon + jitterLon;
 
       const speed = Math.floor(Math.random() * 78) + 6;
       const congestionLevel =
@@ -178,10 +165,12 @@ export class TrafficPlatformEngine {
       const vehicleDensity = Number(Math.max(8, Math.min(96, 10 + congestionLevel * 0.82)).toFixed(1));
       const trafficVolume = Number(Math.max(24, vehicleDensity * speed * 0.14).toFixed(1));
       const queueLength = Number(Math.max(0, (vehicleDensity - 22) * 0.58).toFixed(1));
+      const vehicleType = VEHICLE_TYPES[Math.floor(Math.random() * VEHICLE_TYPES.length)];
 
       batch.push({
         eventId: crypto.randomUUID(),
         vehicleId: `${spec.prefix}-0${Math.floor(Math.random() * 9) + 1}-${1000 + Math.floor(Math.random() * 9000)}`,
+        vehicleType,
         junctionId: spec.junctionId,
         state: spec.state,
         city: spec.city,

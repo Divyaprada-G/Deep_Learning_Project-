@@ -21,17 +21,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Dark control-center styling for OpenStreetMap Leaflet tiles & controls */
 .traffic-leaflet-container {
   background: #070b14;
 }
 
-.traffic-leaflet-container .leaflet-tile-pane {
-  filter: invert(100%) hue-rotate(185deg) brightness(88%) contrast(92%) saturate(75%);
+/* Dark GIS styling applied only when dark-gis basemap is active */
+.traffic-leaflet-container.basemap-dark-gis .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(185deg) brightness(86%) contrast(94%) saturate(75%);
 }
 
 .traffic-leaflet-container .leaflet-control-attribution {
-  background: rgba(9, 14, 26, 0.85) !important;
+  background: rgba(9, 14, 26, 0.82) !important;
   color: #64748b !important;
   font-size: 10px !important;
   border-top-left-radius: 6px;
@@ -41,19 +41,8 @@
   color: #38bdf8 !important;
 }
 
-.traffic-leaflet-container .leaflet-control-zoom a {
-  background-color: #0f172a !important;
-  color: #e2e8f0 !important;
-  border-color: #1e293b !important;
-}
-
-.traffic-leaflet-container .leaflet-control-zoom a:hover {
-  background-color: #1e293b !important;
-  color: #38bdf8 !important;
-}
-
 .traffic-leaflet-tooltip {
-  background: #0f172a !important;
+  background: rgba(15, 23, 42, 0.96) !important;
   border: 1px solid #334155 !important;
   color: #f1f5f9 !important;
   border-radius: 6px !important;
@@ -65,4 +54,12 @@
 
 .traffic-leaflet-tooltip::before {
   border-top-color: #334155 !important;
+}
+
+.vehicle-div-icon,
+.cluster-div-icon,
+.anomaly-div-icon,
+.junction-label-icon {
+  background: transparent !important;
+  border: none !important;
 }

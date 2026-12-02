@@ -194,7 +194,7 @@ export class DeepLearningIntegrationService {
       }
     });
 
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 12; i++) {
       await this.runCycleForAllJunctions();
     }
 
