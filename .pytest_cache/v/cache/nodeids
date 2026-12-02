@@ -1,0 +1,11 @@
+[
+  "deep-learning-engine/tests/test_api.py::test_api_health_status_and_reload",
+  "deep-learning-engine/tests/test_api.py::test_api_inference_and_combined_analyze",
+  "deep-learning-engine/tests/test_api.py::test_api_request_validation_and_invalid_inputs",
+  "deep-learning-engine/tests/test_api.py::test_missing_model_artifacts_graceful_503",
+  "deep-learning-engine/tests/test_models.py::test_autoencoder_anomaly_detection_and_sensitivity",
+  "deep-learning-engine/tests/test_models.py::test_dnn_congestion_classification",
+  "deep-learning-engine/tests/test_models.py::test_lstm_inference_and_uncertainty",
+  "deep-learning-engine/tests/test_preprocessing.py::test_chronological_split_and_sliding_window_creation",
+  "deep-learning-engine/tests/test_preprocessing.py::test_deduplication_and_missing_value_imputation"
+]

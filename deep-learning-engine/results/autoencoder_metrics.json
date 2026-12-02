@@ -1,0 +1,14 @@
+{
+  "model": "traffic_autoencoder",
+  "test_samples": 1080,
+  "normal_test_samples": 935,
+  "anomaly_test_samples": 145,
+  "threshold": 0.04497543,
+  "ground_truth_available": true,
+  "precision": 0.7214,
+  "recall": 1.0,
+  "f1_score": 0.8382,
+  "roc_auc": 1.0,
+  "normal_error_mean": 0.017917,
+  "anomaly_error_mean": 4.033901
+}

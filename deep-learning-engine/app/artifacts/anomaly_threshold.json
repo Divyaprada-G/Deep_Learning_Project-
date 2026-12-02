@@ -1,0 +1,10 @@
+{
+  "threshold": 0.04497543,
+  "percentile": 95.0,
+  "val_normal_error_mean": 0.0157627,
+  "val_normal_error_std": 0.0379184,
+  "val_normal_error_p95": 0.04497543,
+  "val_normal_error_p99": 0.23300509,
+  "default_sensitivity": 1.0,
+  "sensitivity_formula": "effective_threshold = threshold / sensitivity"
+}

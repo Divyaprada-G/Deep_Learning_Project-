@@ -1,0 +1,90 @@
+{
+  "model": "lstm_traffic_forecaster",
+  "test_sequences": 1044,
+  "normal_test_sequences": 903,
+  "sequence_length": 12,
+  "prediction_horizon": 1,
+  "mae": 34.653,
+  "rmse": 72.859,
+  "r2": 0.2158,
+  "normal_traffic_mae": 21.8066,
+  "normal_traffic_rmse": 28.4759,
+  "normal_traffic_r2": 0.6722,
+  "sample_comparisons": [
+    {
+      "timestamp": "2026-11-08 03:00:00+00:00",
+      "actual_volume": 445.31,
+      "predicted_volume": 161.04
+    },
+    {
+      "timestamp": "2026-11-08 03:05:00+00:00",
+      "actual_volume": 185.6,
+      "predicted_volume": 218.13
+    },
+    {
+      "timestamp": "2026-11-08 03:10:00+00:00",
+      "actual_volume": 195.99,
+      "predicted_volume": 199.75
+    },
+    {
+      "timestamp": "2026-11-08 03:15:00+00:00",
+      "actual_volume": 217.74,
+      "predicted_volume": 186.8
+    },
+    {
+      "timestamp": "2026-11-08 03:20:00+00:00",
+      "actual_volume": 142.86,
+      "predicted_volume": 186.16
+    },
+    {
+      "timestamp": "2026-11-08 03:25:00+00:00",
+      "actual_volume": 162.52,
+      "predicted_volume": 159.99
+    },
+    {
+      "timestamp": "2026-11-08 03:30:00+00:00",
+      "actual_volume": 97.51,
+      "predicted_volume": 165.43
+    },
+    {
+      "timestamp": "2026-11-08 03:35:00+00:00",
+      "actual_volume": 123.13,
+      "predicted_volume": 137.64
+    },
+    {
+      "timestamp": "2026-11-08 03:40:00+00:00",
+      "actual_volume": 130.21,
+      "predicted_volume": 137.02
+    },
+    {
+      "timestamp": "2026-11-08 03:45:00+00:00",
+      "actual_volume": 181.46,
+      "predicted_volume": 138.46
+    },
+    {
+      "timestamp": "2026-11-08 03:50:00+00:00",
+      "actual_volume": 175.37,
+      "predicted_volume": 176.91
+    },
+    {
+      "timestamp": "2026-11-08 03:55:00+00:00",
+      "actual_volume": 153.59,
+      "predicted_volume": 168.44
+    },
+    {
+      "timestamp": "2026-11-08 04:00:00+00:00",
+      "actual_volume": 142.16,
+      "predicted_volume": 157.07
+    },
+    {
+      "timestamp": "2026-11-08 04:05:00+00:00",
+      "actual_volume": 98.28,
+      "predicted_volume": 148.98
+    },
+    {
+      "timestamp": "2026-11-08 04:10:00+00:00",
+      "actual_volume": 105.45,
+      "predicted_volume": 132.36
+    }
+  ]
+}

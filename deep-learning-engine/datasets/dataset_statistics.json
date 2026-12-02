@@ -1,0 +1,75 @@
+{
+  "dataset_version": "1.0.0-sim-corridors",
+  "provenance": "Synthetically simulated using macroscopic traffic-flow dynamics aligned with repository regional nodes (BLR, DEL, MUM). Not externally collected real-world sensor data.",
+  "raw_telemetry_rows": 6000,
+  "corridor_rows_raw": 7272,
+  "duplicate_rows": 72,
+  "corridors": [
+    "BLR-CORR-01",
+    "DEL-CORR-01",
+    "MUM-CORR-01"
+  ],
+  "congestion_distribution": {
+    "LOW": 2198,
+    "MODERATE": 2333,
+    "HIGH": 1936,
+    "SEVERE": 805
+  },
+  "anomaly_distribution": {
+    "normal_0": 7091,
+    "anomaly_1": 181
+  },
+  "feature_statistics": {
+    "traffic_volume": {
+      "count": 7163,
+      "missing": 109,
+      "mean": 209.2,
+      "std": 61.247,
+      "min": 49.89,
+      "p25": 164.635,
+      "median": 217.73,
+      "p75": 251.705,
+      "max": 805.22
+    },
+    "average_speed": {
+      "count": 7163,
+      "missing": 109,
+      "mean": 43.469,
+      "std": 14.935,
+      "min": 2.12,
+      "p25": 32.92,
+      "median": 45.02,
+      "p75": 56.15,
+      "max": 97.87
+    },
+    "vehicle_density": {
+      "count": 7164,
+      "missing": 108,
+      "mean": 40.166,
+      "std": 20.606,
+      "min": 3.84,
+      "p25": 21.64,
+      "median": 39.115,
+      "p75": 55.292,
+      "max": 118.91
+    },
+    "queue_length": {
+      "count": 7161,
+      "missing": 111,
+      "mean": 12.517,
+      "std": 12.831,
+      "min": 0.0,
+      "p25": 0.94,
+      "median": 9.93,
+      "p75": 20.96,
+      "max": 92.43
+    }
+  },
+  "split_strategy": {
+    "method": "chronological_per_corridor",
+    "train_ratio": 0.7,
+    "validation_ratio": 0.15,
+    "test_ratio": 0.15,
+    "leakage_prevention": "Median imputation and StandardScaler are fit strictly on training split only; sliding windows do not cross split or corridor boundaries."
+  }
+}
