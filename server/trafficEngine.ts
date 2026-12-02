@@ -1,24 +1,73 @@
 import crypto from 'node:crypto';
 import type {
+  CongestionCategory,
   DashboardOverview,
   FaultTimelineEntry,
   ServerStatus,
   TrafficEvent,
 } from '../src/types/traffic.js';
 
+interface RoadSegmentSpec {
+  startLat: number;
+  startLon: number;
+  endLat: number;
+  endLon: number;
+}
+
 interface CitySpec {
   state: string;
   city: string;
+  junctionId: string;
   region: string;
   prefix: string;
   lat: number;
   lon: number;
+  corridors: RoadSegmentSpec[];
 }
 
 const CITIES: CitySpec[] = [
-  { state: 'Karnataka', city: 'Bengaluru', region: 'SOUTH', prefix: 'KA', lat: 12.9716, lon: 77.5946 },
-  { state: 'Delhi', city: 'Delhi', region: 'NORTH', prefix: 'DL', lat: 28.7041, lon: 77.1025 },
-  { state: 'Maharashtra', city: 'Mumbai', region: 'WEST', prefix: 'MH', lat: 19.0760, lon: 72.8777 },
+  {
+    state: 'Karnataka',
+    city: 'Bengaluru',
+    junctionId: 'BLR-CORR-01',
+    region: 'SOUTH',
+    prefix: 'KA',
+    lat: 12.9716,
+    lon: 77.5946,
+    corridors: [
+      { startLat: 12.9172, startLon: 77.6228, endLat: 12.9716, endLon: 77.5946 }, // Silk Board -> MG Road
+      { startLat: 12.9716, startLon: 77.5946, endLat: 13.0358, endLon: 77.5970 }, // MG Road -> Hebbal
+      { startLat: 12.9562, startLon: 77.7019, endLat: 12.9716, endLon: 77.5946 }, // Marathahalli -> MG Road
+    ],
+  },
+  {
+    state: 'Delhi',
+    city: 'Delhi',
+    junctionId: 'DEL-CORR-01',
+    region: 'NORTH',
+    prefix: 'DL',
+    lat: 28.6315,
+    lon: 77.2167,
+    corridors: [
+      { startLat: 28.5672, startLon: 77.2100, endLat: 28.6315, endLon: 77.2167 }, // AIIMS -> Connaught Place
+      { startLat: 28.6315, startLon: 77.2167, endLat: 28.6692, endLon: 77.2290 }, // CP -> Kashmere Gate
+      { startLat: 28.5921, startLon: 77.0460, endLat: 28.6315, endLon: 77.2167 }, // Dwarka Link -> CP
+    ],
+  },
+  {
+    state: 'Maharashtra',
+    city: 'Mumbai',
+    junctionId: 'MUM-CORR-01',
+    region: 'WEST',
+    prefix: 'MH',
+    lat: 19.0760,
+    lon: 72.8777,
+    corridors: [
+      { startLat: 18.9220, startLon: 72.8347, endLat: 19.0178, endLon: 72.8478 }, // Colaba -> Dadar
+      { startLat: 19.0178, startLon: 72.8478, endLat: 19.0760, endLon: 72.8777 }, // Dadar -> BKC / Kurla
+      { startLat: 19.0760, startLon: 72.8777, endLat: 19.1663, endLon: 72.8526 }, // BKC -> Goregaon WEH
+    ],
+  },
 ];
 
 interface RegionalNode {
@@ -46,7 +95,7 @@ export class TrafficPlatformEngine {
   private simulatorTimer?: NodeJS.Timeout;
 
   private static readonly MAX_NODE_EVENTS = 1500;
-  private static readonly MAX_RECENT_EVENTS = 250;
+  private static readonly MAX_RECENT_EVENTS = 300;
 
   constructor() {
     const now = Date.now();
@@ -64,7 +113,7 @@ export class TrafficPlatformEngine {
       });
     }
 
-    // Seed initial simulated events so the map and dashboard populate immediately
+    // Seed initial simulated events so the map and telemetry table populate immediately
     for (let i = 0; i < 10; i++) {
       this.ingestBatch(this.generateBatch(120), false);
     }
@@ -101,19 +150,39 @@ export class TrafficPlatformEngine {
     for (let i = 0; i < batchSize; i++) {
       const r = Math.random();
       const spec = r < 0.55 ? CITIES[0] : r < 0.78 ? CITIES[1] : CITIES[2];
-      const lat = spec.lat + (Math.random() - 0.5) * 0.12;
-      const lon = spec.lon + (Math.random() - 0.5) * 0.12;
-      const speed = Math.floor(Math.random() * 95);
+      const seg = spec.corridors[Math.floor(Math.random() * spec.corridors.length)];
+      const t = Math.random();
+      const jitterLat = (Math.random() - 0.5) * 0.0045;
+      const jitterLon = (Math.random() - 0.5) * 0.0045;
+      const lat = seg.startLat + (seg.endLat - seg.startLat) * t + jitterLat;
+      const lon = seg.startLon + (seg.endLon - seg.startLon) * t + jitterLon;
+
+      const speed = Math.floor(Math.random() * 78) + 6;
       const congestionLevel =
-        speed < 20
-          ? Math.floor(Math.random() * 30) + 70
-          : speed < 50
-            ? Math.floor(Math.random() * 40) + 30
-            : Math.floor(Math.random() * 30);
+        speed < 18
+          ? Math.floor(Math.random() * 25) + 75
+          : speed < 36
+            ? Math.floor(Math.random() * 25) + 50
+            : speed < 54
+              ? Math.floor(Math.random() * 25) + 25
+              : Math.floor(Math.random() * 24);
+      const congestionCategory: CongestionCategory =
+        congestionLevel >= 75
+          ? 'SEVERE'
+          : congestionLevel >= 55
+            ? 'HIGH'
+            : congestionLevel >= 30
+              ? 'MODERATE'
+              : 'LOW';
+
+      const vehicleDensity = Number(Math.max(8, Math.min(96, 10 + congestionLevel * 0.82)).toFixed(1));
+      const trafficVolume = Number(Math.max(24, vehicleDensity * speed * 0.14).toFixed(1));
+      const queueLength = Number(Math.max(0, (vehicleDensity - 22) * 0.58).toFixed(1));
 
       batch.push({
         eventId: crypto.randomUUID(),
         vehicleId: `${spec.prefix}-0${Math.floor(Math.random() * 9) + 1}-${1000 + Math.floor(Math.random() * 9000)}`,
+        junctionId: spec.junctionId,
         state: spec.state,
         city: spec.city,
         region: spec.region,
@@ -121,6 +190,10 @@ export class TrafficPlatformEngine {
         longitude: Number(lon.toFixed(6)),
         speed,
         congestionLevel,
+        congestionCategory,
+        trafficVolume,
+        vehicleDensity,
+        queueLength,
         timestamp: now,
       });
     }

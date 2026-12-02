@@ -35,7 +35,7 @@ async function startServer() {
   });
 
   app.get('/api/traffic/live', (_req, res) => {
-    res.json(engine.getLiveTraffic(50));
+    res.json(engine.getLiveTraffic(120));
   });
 
   app.get('/api/traffic/state/:state', (req, res) => {
@@ -108,6 +108,12 @@ async function startServer() {
     res.json(aiService.getAnomalies(junctionId, Number.isFinite(limit) ? limit : 40));
   });
 
+  app.get('/api/ai/anomaly-timeline', (req, res) => {
+    const junctionId = typeof req.query.junctionId === 'string' ? req.query.junctionId : undefined;
+    const limit = Number(req.query.limit || 60);
+    res.json(aiService.getAnomalyTimeline(junctionId, Number.isFinite(limit) ? limit : 60));
+  });
+
   app.get('/api/ai/traffic-history', (req, res) => {
     const junctionId = typeof req.query.junctionId === 'string' ? req.query.junctionId : undefined;
     res.json(aiService.getTrafficHistory(junctionId));
@@ -155,7 +161,7 @@ async function startServer() {
   } else {
     const distDir = path.join(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use((_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
